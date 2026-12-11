@@ -11,14 +11,16 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { ccPluginName } from "../core/lib/backends/common.mjs";
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CORE = path.join(REPO_ROOT, "core");
 export const BACKEND_IDS = ["pi", "agy", "devin"];
-// Backends also shipped as pi packages (pi-packages/<id>/): a pi package for the pi backend
-// itself would be pointless.
-export const PI_PACKAGE_IDS = ["devin"];
-// Claude Code job-state and stop-gate files the pi extension does not use.
-const PI_EXCLUDED = new Set(["state.mjs", "tracked-jobs.mjs", "job-control.mjs", "claude-transfer.mjs", "stop-review-gate.md"]);
+// Backends also shipped as pi packages (pi-packages/pi-<id>/): a pi package for the pi
+// backend itself would be pointless.
+export const PI_PACKAGE_IDS = ["agy", "devin"];
+// Claude Code job-state and transcript files the pi extension does not use.
+const PI_EXCLUDED = new Set(["state.mjs", "tracked-jobs.mjs", "job-control.mjs", "claude-transfer.mjs"]);
 
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
@@ -47,6 +49,7 @@ export function templateVars(adapter, version) {
   const efforts = adapter.effortValues;
   return {
     ID: adapter.id,
+    PLUGIN: ccPluginName(adapter.id),
     NAME: adapter.displayName,
     BINARY: adapter.defaultBinary,
     VERSION: version,
@@ -65,7 +68,7 @@ export function templateVars(adapter, version) {
 
 export async function buildPlugin(id, outRoot, version) {
   const adapter = (await import(pathToFileURL(path.join(CORE, "lib", "backends", `${id}.mjs`)).href)).default;
-  const out = path.join(outRoot, id);
+  const out = path.join(outRoot, ccPluginName(id));
   const vars = templateVars(adapter, version);
   fs.rmSync(out, { recursive: true, force: true });
 
@@ -108,7 +111,7 @@ export async function buildPlugin(id, outRoot, version) {
 }
 
 export function piPackageName(id) {
-  return `pi-${id}-review`;
+  return `pi-${id}`;
 }
 
 export function piTemplateVars(adapter, version) {
@@ -123,10 +126,10 @@ export function piTemplateVars(adapter, version) {
   };
 }
 
-/** Builds pi-packages/<id>/: a self-contained pi package around core/pi/extension.mjs. */
+/** Builds pi-packages/pi-<id>/: a self-contained pi package around core/pi/extension.mjs. */
 export async function buildPiPackage(id, outRoot, version) {
   const adapter = (await import(pathToFileURL(path.join(CORE, "lib", "backends", `${id}.mjs`)).href)).default;
-  const out = path.join(outRoot, id);
+  const out = path.join(outRoot, piPackageName(id));
   fs.rmSync(out, { recursive: true, force: true });
 
   copyFile(path.join(CORE, "pi", "extension.mjs"), path.join(out, "extensions", "index.mjs"));
@@ -177,11 +180,11 @@ export function buildMarketplace(plugins, version) {
       version
     },
     plugins: plugins.map(({ id, adapter }) => ({
-      name: id,
+      name: ccPluginName(id),
       description: `Use ${adapter.displayName} (${adapter.defaultBinary} CLI) from Claude Code to review code or delegate tasks.`,
       version,
       author: { name: "plugin4review" },
-      source: `./plugins/${id}`
+      source: `./plugins/${ccPluginName(id)}`
     }))
   };
 }
@@ -233,10 +236,10 @@ async function main() {
   if (check) {
     const problems = [
       ...BACKEND_IDS.flatMap((id) =>
-        diffTrees(path.join(outRoot, id), path.join(REPO_ROOT, "plugins", id)).map((line) => `plugins/${id}: ${line}`)
+        diffTrees(path.join(outRoot, ccPluginName(id)), path.join(REPO_ROOT, "plugins", ccPluginName(id))).map((line) => `plugins/${ccPluginName(id)}: ${line}`)
       ),
       ...PI_PACKAGE_IDS.flatMap((id) =>
-        diffTrees(path.join(piOutRoot, id), path.join(REPO_ROOT, "pi-packages", id)).map((line) => `pi-packages/${id}: ${line}`)
+        diffTrees(path.join(piOutRoot, piPackageName(id)), path.join(REPO_ROOT, "pi-packages", piPackageName(id))).map((line) => `pi-packages/${piPackageName(id)}: ${line}`)
       )
     ];
     if (!fs.existsSync(marketplacePath) || fs.readFileSync(marketplacePath, "utf8") !== marketplace) {
@@ -254,7 +257,7 @@ async function main() {
 
   fs.mkdirSync(path.dirname(marketplacePath), { recursive: true });
   fs.writeFileSync(marketplacePath, marketplace, "utf8");
-  const names = [...built.map(({ id }) => `plugins/${id}`), ...PI_PACKAGE_IDS.map((id) => `pi-packages/${id}`)];
+  const names = [...built.map(({ id }) => `plugins/${ccPluginName(id)}`), ...PI_PACKAGE_IDS.map((id) => `pi-packages/${piPackageName(id)}`)];
   process.stdout.write(`Built ${names.join(", ")} (v${version}).\n`);
 }
 

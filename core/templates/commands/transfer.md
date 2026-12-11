@@ -17,7 +17,7 @@ Rules:
 node "${CLAUDE_PLUGIN_ROOT}/scripts/companion.mjs" transfer $ARGUMENTS
 ```
 
-- Run it in the foreground. Without `--background` it takes one {{NAME}} turn, often a minute or more. With `--background` the companion starts its own background job and returns at once; then point the user to `/{{ID}}:status`.
+- Run it in the foreground. Without `--background` it takes one {{NAME}} turn, often a minute or more. With `--background` the companion starts its own background job and returns at once; then point the user to `/{{PLUGIN}}:status`.
 - Return the command output verbatim, including the session line and the resume commands.
 - Do not add the transcript, a summary of your own, or any other context. The companion reads the transcript itself.
 - If the command fails because it cannot find the transcript, tell the user to retry with `--source <path to the session .jsonl under ~/.claude/projects>`.

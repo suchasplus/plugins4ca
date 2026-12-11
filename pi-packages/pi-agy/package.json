@@ -1,0 +1,20 @@
+{
+  "name": "pi-agy",
+  "version": "0.1.0",
+  "description": "Use Antigravity (agy CLI) from pi to review code or delegate tasks.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "keywords": [
+    "pi-package",
+    "code-review",
+    "agy"
+  ],
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/index.mjs"
+    ]
+  }
+}

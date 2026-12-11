@@ -22,6 +22,11 @@ import { binaryAvailable } from "../process.mjs";
  * }
  */
 
+/** The Claude Code plugin for a backend is named cc-<id>; its commands are /cc-<id>:<command>. */
+export function ccPluginName(id) {
+  return `cc-${id}`;
+}
+
 export function resolveBinary(adapter, env = process.env) {
   const override = env[adapter.binaryEnv];
   return override && override.trim() ? override.trim() : adapter.defaultBinary;

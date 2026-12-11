@@ -11,11 +11,11 @@ fs.chmodSync(FAKE_CLI, 0o755);
 export const BACKENDS = ["pi", "agy", "devin"];
 
 export function pluginScript(id, script = "companion.mjs") {
-  return path.join(REPO_ROOT, "plugins", id, "scripts", script);
+  return path.join(REPO_ROOT, "plugins", `cc-${id}`, "scripts", script);
 }
 
 export function pluginLib(id, lib) {
-  return path.join(REPO_ROOT, "plugins", id, "scripts", "lib", lib);
+  return path.join(REPO_ROOT, "plugins", `cc-${id}`, "scripts", "lib", lib);
 }
 
 export function makeTempDir(prefix = "p4r-test-") {

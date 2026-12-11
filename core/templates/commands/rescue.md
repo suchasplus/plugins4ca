@@ -4,8 +4,8 @@ argument-hint: "[--background|--wait] [--write] [--resume|--fresh] [--model <mod
 allowed-tools: Bash(node:*), AskUserQuestion, Agent
 ---
 
-Invoke the `{{ID}}:{{ID}}-rescue` subagent via the `Agent` tool (`subagent_type: "{{ID}}:{{ID}}-rescue"`), forwarding the raw user request as the prompt.
-`{{ID}}:{{ID}}-rescue` is a subagent, not a skill — do not call `Skill({{ID}}:{{ID}}-rescue)` (no such skill) or `Skill({{ID}}:rescue)` (that re-enters this command and hangs the session). The command runs inline so the `Agent` tool stays in scope; forked general-purpose subagents do not expose it.
+Invoke the `{{PLUGIN}}:{{ID}}-rescue` subagent via the `Agent` tool (`subagent_type: "{{PLUGIN}}:{{ID}}-rescue"`), forwarding the raw user request as the prompt.
+`{{PLUGIN}}:{{ID}}-rescue` is a subagent, not a skill — do not call `Skill({{PLUGIN}}:{{ID}}-rescue)` (no such skill) or `Skill({{PLUGIN}}:rescue)` (that re-enters this command and hangs the session). The command runs inline so the `Agent` tool stays in scope; forked general-purpose subagents do not expose it.
 The final user-visible response must be {{NAME}}'s output verbatim.
 
 Raw user request:
@@ -13,8 +13,8 @@ $ARGUMENTS
 
 Execution mode:
 
-- If the request includes `--background`, run the `{{ID}}:{{ID}}-rescue` subagent in the background.
-- If the request includes `--wait`, run the `{{ID}}:{{ID}}-rescue` subagent in the foreground.
+- If the request includes `--background`, run the `{{PLUGIN}}:{{ID}}-rescue` subagent in the background.
+- If the request includes `--wait`, run the `{{PLUGIN}}:{{ID}}-rescue` subagent in the foreground.
 - If neither flag is present, default to foreground.
 - `--background` and `--wait` are execution flags for Claude Code. Do not forward them to `task`, and do not treat them as part of the natural-language task text.
 - `--model` and `--effort` are runtime-selection flags. Preserve them for the forwarded `task` call, but do not treat them as part of the natural-language task text.
@@ -42,9 +42,9 @@ Operating rules:
 - The subagent is a thin forwarder only. It should use one `Bash` call to invoke `node "${CLAUDE_PLUGIN_ROOT}/scripts/companion.mjs" task ...` and return that command's stdout as-is.
 - Return the {{NAME}} companion stdout verbatim to the user.
 - Do not paraphrase, summarize, rewrite, or add commentary before or after it.
-- Do not ask the subagent to inspect files, monitor progress, poll `/{{ID}}:status`, fetch `/{{ID}}:result`, call `/{{ID}}:cancel`, summarize output, or do follow-up work of its own.
+- Do not ask the subagent to inspect files, monitor progress, poll `/{{PLUGIN}}:status`, fetch `/{{PLUGIN}}:result`, call `/{{PLUGIN}}:cancel`, summarize output, or do follow-up work of its own.
 - Leave `--effort` unset unless the user explicitly asks for a specific reasoning effort.
 - Leave the model unset unless the user explicitly asks for one ({{MODEL_HINT}}).
 - Leave `--resume` and `--fresh` in the forwarded request. The subagent handles that routing when it builds the `task` command.
-- If the helper reports that {{NAME}} is missing or unauthenticated, stop and tell the user to run `/{{ID}}:setup`.
+- If the helper reports that {{NAME}} is missing or unauthenticated, stop and tell the user to run `/{{PLUGIN}}:setup`.
 - If the user did not supply a request, ask what {{NAME}} should investigate or fix.

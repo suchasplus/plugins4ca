@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { fakeEnv, git, makeRepo, makeTempDir, readLog, REPO_ROOT, waitFor } from "./helpers.mjs";
 
-const EXTENSION = path.join(REPO_ROOT, "pi-packages", "devin", "extensions", "index.mjs");
+const EXTENSION = path.join(REPO_ROOT, "pi-packages", "pi-devin", "extensions", "index.mjs");
 const ext = await import(EXTENSION);
 
 /** Minimal stand-in for pi's ExtensionAPI: records registrations and messages. */
@@ -44,7 +44,12 @@ function fakeCtx(cwd, { hasUI = true, confirm = true, entries = [] } = {}) {
     statuses: [],
     confirms: 0,
     sessionManager: { getEntries: () => entries },
+    inputHandlers: new Set(),
     ui: {
+      onTerminalInput: (handler) => {
+        ctx.inputHandlers.add(handler);
+        return () => ctx.inputHandlers.delete(handler);
+      },
       notify: (message, level) => ctx.notes.push({ message, level }),
       setStatus: (_key, value) => ctx.statuses.push(value),
       confirm: async () => {
@@ -517,4 +522,291 @@ test("helpers: argument parsing, effort, truncation, settings store", () => {
 
   assert.equal(ext.agentDir({ PI_CODING_AGENT_DIR: "/x" }), "/x");
   assert.match(ext.agentDir({}), /\.pi[\\/]agent$/);
+});
+
+// ---------------------------------------------------------------- review gate
+
+function settleEvent(text = "Fixed the transfer.", outcome = "completed") {
+  return {
+    type: "agent_before_settle",
+    outcome,
+    continue: false,
+    entries: [],
+    context: { contextMessages: [{ role: "user", content: "fix it" }, { role: "assistant", content: [{ type: "text", text }] }] }
+  };
+}
+
+async function emit(pi, event, payload, ctx) {
+  let result;
+  for (const handler of pi.handlers[event] ?? []) {
+    result = (await handler(payload, ctx)) ?? result;
+  }
+  return result;
+}
+
+function gateSetup(extraEnv = {}) {
+  const harness = setup(extraEnv);
+  const repo = fs.realpathSync(makeRepo({ dirty: false }));
+  harness.settings.setGate(repo, true);
+  return { ...harness, repo, ctx: fakeCtx(repo) };
+}
+
+/** A user prompt, then pi edits bank.py with its edit tool. */
+async function editTurn(pi, repo, ctx, content = "class Account:\n    def withdraw(self, amount):\n        self.balance -= amount\n") {
+  await emit(pi, "input", { type: "input", text: "add withdraw", source: "interactive" }, ctx);
+  fs.writeFileSync(path.join(repo, "bank.py"), content);
+  await emit(pi, "tool_call", { type: "tool_call", toolName: "edit", input: { path: "bank.py" } }, ctx);
+}
+
+test("review gate: off by default, and never runs when the repository did not change", async () => {
+  const { pi, log, settings } = setup();
+  const repo = makeRepo({ dirty: false });
+  const ctx = fakeCtx(repo);
+  await editTurn(pi, repo, ctx);
+  assert.equal(await emit(pi, "agent_before_settle", settleEvent(), ctx), undefined);
+  assert.equal(readLog(log).length, 0, "gate off: no backend run");
+
+  settings.setGate(fs.realpathSync(repo), true);
+  git(repo, ["checkout", "--", "bank.py"]);
+  await emit(pi, "input", { type: "input", text: "what does bank.py do?", source: "interactive" }, ctx);
+  await emit(pi, "tool_call", { type: "tool_call", toolName: "read", input: { path: "bank.py" } }, ctx);
+  await emit(pi, "tool_call", { type: "tool_call", toolName: "bash", input: { command: "ls" } }, ctx);
+  assert.equal(await emit(pi, "agent_before_settle", settleEvent("It holds Account."), ctx), undefined);
+  assert.equal(readLog(log).length, 0, "nothing changed: no backend run");
+});
+
+test("review gate: BLOCK makes pi continue with the findings; the review runs read-only on the turn's diff", async () => {
+  const { pi, log, repo, ctx } = gateSetup({ FAKE_RESPONSES: JSON.stringify(["BLOCK: withdraw allows overdrafts"]) });
+  await editTurn(pi, repo, ctx);
+  const result = await emit(pi, "agent_before_settle", settleEvent("Added withdraw."), ctx);
+
+  assert.equal(result.continue, true);
+  const [entry] = result.entries;
+  assert.equal(entry.type, "custom_message");
+  assert.equal(entry.customType, "devin-review-gate");
+  assert.equal(entry.display, true);
+  assert.match(entry.content, /withdraw allows overdrafts/);
+  assert.match(entry.content, /block 1 of 3/);
+  assert.match(entry.content, /\/devin-setup --disable-review-gate/);
+
+  const [record] = readLog(log);
+  assert.ok(record.argv.includes("normal") && !record.argv.includes("autonomous"), "read-only backend run");
+  assert.match(record.input, /previous pi turn/);
+  assert.match(record.input, /\/devin-setup or \/devin-status/);
+  assert.match(record.input, /Previous pi response:\nAdded withdraw\./);
+  assert.match(record.input, /self\.balance -= amount/, "evidence carries the diff");
+  assert.doesNotMatch(record.input, /Claude/);
+  assert.equal(git(repo, ["status", "--porcelain"]).trim(), "M bank.py", "the gate never edits");
+});
+
+test("review gate: ALLOW lets pi settle; a failed review warns without looping", async () => {
+  const allow = gateSetup({ FAKE_RESPONSES: JSON.stringify(["ALLOW: looks fine"]) });
+  await editTurn(allow.pi, allow.repo, allow.ctx);
+  assert.equal(await emit(allow.pi, "agent_before_settle", settleEvent(), allow.ctx), undefined);
+  assert.match(allow.ctx.notes.at(-1).message, /no blocking issues/);
+
+  const failed = gateSetup({ FAKE_MODE: "error" });
+  await editTurn(failed.pi, failed.repo, failed.ctx);
+  assert.equal(await emit(failed.pi, "agent_before_settle", settleEvent(), failed.ctx), undefined);
+  assert.equal(failed.ctx.notes.at(-1).level, "warning");
+  assert.match(failed.ctx.notes.at(-1).message, /stop-time Devin review failed/);
+
+  const odd = gateSetup({ FAKE_RESPONSES: JSON.stringify(["Looks good to me."]) });
+  await editTurn(odd.pi, odd.repo, odd.ctx);
+  assert.equal(await emit(odd.pi, "agent_before_settle", settleEvent(), odd.ctx), undefined, "an unexpected answer never passes as BLOCK");
+  assert.match(odd.ctx.notes.at(-1).message, /unexpected answer/);
+});
+
+test("review gate: at most three blocks per prompt, counted again after the next prompt", async () => {
+  const { pi, log, repo, ctx } = gateSetup({ FAKE_RESPONSES: JSON.stringify(Array(5).fill("BLOCK: still wrong")) });
+  await editTurn(pi, repo, ctx);
+  for (let block = 1; block <= 3; block += 1) {
+    const result = await emit(pi, "agent_before_settle", settleEvent(), ctx);
+    assert.match(result.entries[0].content, new RegExp(`block ${block} of 3`));
+  }
+  assert.equal(await emit(pi, "agent_before_settle", settleEvent(), ctx), undefined);
+  assert.equal(readLog(log).length, 3, "no fourth review");
+  assert.match(ctx.notes.at(-1).message, /blocked 3 times/);
+
+  // Headless (pi -p): the warning goes to stderr, since there is no UI to show it.
+  const writes = [];
+  const original = process.stderr.write;
+  process.stderr.write = (chunk) => writes.push(String(chunk)) > 0;
+  try {
+    await emit(pi, "agent_before_settle", settleEvent(), fakeCtx(repo, { hasUI: false }));
+  } finally {
+    process.stderr.write = original;
+  }
+  assert.match(writes.join(""), /\[devin\] .*blocked 3 times/);
+
+  await editTurn(pi, repo, ctx, "class Account:\n    pass\n# v2\n");
+  assert.equal((await emit(pi, "agent_before_settle", settleEvent(), ctx)).continue, true, "a new prompt starts a new count");
+});
+
+test("review gate: steering keeps the turn's baseline; aborted runs and non-repos are skipped", async () => {
+  const { pi, log, repo, ctx } = gateSetup({ FAKE_RESPONSES: JSON.stringify(["ALLOW: ok"]) });
+  await editTurn(pi, repo, ctx);
+  // A steering message mid-run must not reset the baseline to the already-edited tree.
+  await emit(pi, "input", { type: "input", text: "also add docs", source: "interactive", streamingBehavior: "steer" }, ctx);
+  assert.equal(await emit(pi, "agent_before_settle", settleEvent("", "aborted"), ctx), undefined);
+  assert.equal(readLog(log).length, 0, "an aborted run is not reviewed");
+  await emit(pi, "agent_before_settle", settleEvent(), ctx);
+  assert.equal(readLog(log).length, 1, "the steered turn is still reviewed");
+
+  const plain = makeTempDir();
+  const plainCtx = fakeCtx(plain);
+  await emit(pi, "input", { type: "input", text: "hi", source: "interactive" }, plainCtx);
+  assert.equal(await emit(pi, "agent_before_settle", settleEvent(), plainCtx), undefined);
+  assert.equal(readLog(log).length, 1);
+});
+
+test("review gate: commits made during the turn count as changes", async () => {
+  const { pi, log, repo, ctx } = gateSetup({ FAKE_RESPONSES: JSON.stringify(["BLOCK: commit broke withdraw"]) });
+  await emit(pi, "input", { type: "input", text: "add withdraw and commit", source: "interactive" }, ctx);
+  fs.writeFileSync(path.join(repo, "bank.py"), "class Account:\n    def withdraw(self):\n        raise\n");
+  await emit(pi, "tool_call", { type: "tool_call", toolName: "bash", input: { command: "git commit -am withdraw" } }, ctx);
+  git(repo, ["commit", "-qam", "withdraw"]);
+  const result = await emit(pi, "agent_before_settle", settleEvent(), ctx);
+  assert.equal(result.continue, true);
+  assert.match(readLog(log)[0].input, /Commits made during the previous turn[\s\S]*withdraw/);
+});
+
+test("review gate: /devin-setup turns it on and off per repository", async () => {
+  const { pi, settings } = setup();
+  const repo = fs.realpathSync(makeRepo({ dirty: false }));
+  const ctx = fakeCtx(repo);
+  await pi.commands.get("devin-setup").handler("", ctx);
+  assert.match(ctx.notes.at(-1).message, /Review gate for .*: off/);
+  await pi.commands.get("devin-setup").handler("--enable-review-gate", ctx);
+  assert.ok(settings.isGateEnabled(repo));
+  assert.match(ctx.notes.at(-1).message, /Review gate on for/);
+  assert.match(ctx.notes.at(-1).message, /Review gate for .*: on/);
+  assert.ok(!settings.isGateEnabled(fs.realpathSync(makeRepo())), "other repositories stay off");
+  await pi.commands.get("devin-setup").handler("--disable-review-gate", ctx);
+  assert.ok(!settings.isGateEnabled(repo));
+  assert.match(pi.commands.get("devin-setup").description, /--enable-review-gate/);
+});
+
+test("review gate helpers: tool classification and the last assistant text", () => {
+  const activity = ext.createActivity("/repo", "2026-01-01T00:00:00Z");
+  ext.recordToolCall(activity, { toolName: "write", input: { path: "@src/a.js" } }, { id: "devin" });
+  ext.recordToolCall(activity, { toolName: "read", input: { path: "b.js" } }, { id: "devin" });
+  ext.recordToolCall(activity, { toolName: "devin_review", input: {} }, { id: "devin" });
+  ext.recordToolCall(activity, { toolName: "devin_task", input: { prompt: "look" } }, { id: "devin" });
+  assert.deepEqual(ext.activityForEvidence(activity), { files: [path.resolve("/repo", "src/a.js")], usedShell: false, otherTools: [], startedAt: "2026-01-01T00:00:00Z", baseHead: null });
+  ext.recordToolCall(activity, { toolName: "devin_task", input: { prompt: "fix", write: true } }, { id: "devin" });
+  ext.recordToolCall(activity, { toolName: "bash", input: { command: "sed -i x" } }, { id: "devin" });
+  ext.recordToolCall(activity, { toolName: "write", input: {} }, { id: "devin" });
+  const evidence = ext.activityForEvidence(activity);
+  assert.equal(evidence.usedShell, true);
+  assert.deepEqual(evidence.otherTools, ["devin_task"]);
+  assert.equal(evidence.files.length, 1);
+
+  assert.equal(ext.lastAssistantText({ contextMessages: [{ role: "assistant", content: "first" }, { role: "assistant", content: [{ type: "tool_call" }] }, { role: "user", content: "x" }] }), "first");
+  assert.equal(ext.lastAssistantText({ llmMessages: [{ role: "assistant", content: [{ type: "text", text: "llm" }] }] }), "llm");
+  assert.equal(ext.lastAssistantText(undefined), "");
+
+  const homeDir = fs.realpathSync(makeTempDir("p4r-home-"));
+  const tilde = ext.createActivity("/elsewhere");
+  ext.recordToolCall(tilde, { toolName: "edit", input: { path: "~/repo/src/a.js" } }, { id: "devin", home: homeDir });
+  ext.recordToolCall(tilde, { toolName: "write", input: { path: "@~/repo/b.js" } }, { id: "devin", home: homeDir });
+  assert.deepEqual(ext.activityForEvidence(tilde).files, [path.join(homeDir, "repo", "src", "a.js"), path.join(homeDir, "repo", "b.js")]);
+});
+
+test("pi-agy: the same extension drives agy, and its gate review runs in plan mode with deny rules", async () => {
+  const agyExt = await import(path.join(REPO_ROOT, "pi-packages", "pi-agy", "extensions", "index.mjs"));
+  const { env, log, dataDir } = fakeEnv("agy", { FAKE_RESPONSES: JSON.stringify(["BLOCK: missing test"]) });
+  const settings = agyExt.createSettingsStore(path.join(dataDir, "agy-review.json"));
+  const pi = fakePi();
+  agyExt.createExtension({ env, settings })(pi);
+  assert.deepEqual(
+    [...pi.commands.keys()].sort(),
+    ["agy-adversarial-review", "agy-cancel", "agy-review", "agy-setup", "agy-status", "agy-task"]
+  );
+  assert.deepEqual([...pi.tools.keys()].sort(), ["agy_review", "agy_task"]);
+
+  const repo = fs.realpathSync(makeRepo({ dirty: false }));
+  settings.setGate(repo, true);
+  const ctx = fakeCtx(repo);
+  await editTurn(pi, repo, ctx);
+  const result = await emit(pi, "agent_before_settle", settleEvent(), ctx);
+  assert.equal(result.entries[0].customType, "agy-review-gate");
+  const { argv } = readLog(log).at(-1);
+  assert.equal(argv[argv.indexOf("--mode") + 1], "plan");
+  assert.ok(argv.includes("--settings"));
+  assert.ok(!argv.includes("--dangerously-skip-permissions"));
+});
+
+test("review gate: Esc during the review cancels the backend run, and pi settles", async () => {
+  const { pi, log, repo, ctx } = gateSetup({ FAKE_MODE: "sleep" });
+  await editTurn(pi, repo, ctx);
+  const pending = emit(pi, "agent_before_settle", settleEvent(), ctx);
+  await waitFor(() => readLog(log).length === 1 && ctx.inputHandlers.size === 1);
+  for (const handler of ctx.inputHandlers) {
+    assert.equal(handler("x"), undefined, "other keys pass through untouched");
+    assert.equal(handler("\x1b"), undefined, "Esc is not consumed: pi sees it too");
+  }
+  assert.equal(await pending, undefined);
+  assert.match(ctx.notes.at(-1).message, /review gate cancelled/);
+  assert.equal(ctx.inputHandlers.size, 0, "the terminal listener is removed");
+  await pi.commands.get("devin-status").handler("", ctx);
+  assert.match(ctx.notes.at(-1).message, /cancelled\s+review gate/);
+});
+
+test("isEscapeInput: legacy and kitty Esc presses, not other keys or releases", () => {
+  for (const data of ["\x1b", "\x1b[27u", "\x1b[27;1u", "\x1b[27;1:1u", "\x1b[27;1:2u", "\x1b[27;65u", "\x1b[27;129u", "\x1b[27;193:1u"]) {
+    assert.equal(ext.isEscapeInput(data), true, JSON.stringify(data));
+  }
+  for (const data of ["x", "\x1b[A", "\x1b[27;2u", "\x1b[27;5u", "\x1b[27;1:3u", "\x1b[13u", "", undefined]) {
+    assert.equal(ext.isEscapeInput(data), false, JSON.stringify(data));
+  }
+});
+
+test("review gate: a repository without commits still notices re-staged edits", async () => {
+  const { pi, log, settings } = setup({ FAKE_RESPONSES: JSON.stringify(["ALLOW: ok"]) });
+  const repo = fs.realpathSync(makeTempDir("p4r-nohead-"));
+  git(repo, ["init", "-q", "-b", "main"]);
+  fs.writeFileSync(path.join(repo, "bank.py"), "x = 1\n");
+  git(repo, ["add", "bank.py"]);
+  settings.setGate(repo, true);
+  const ctx = fakeCtx(repo);
+  await emit(pi, "input", { type: "input", text: "change x", source: "interactive" }, ctx);
+  fs.writeFileSync(path.join(repo, "bank.py"), "x = 2\n");
+  git(repo, ["add", "bank.py"]);
+  await emit(pi, "agent_before_settle", settleEvent(), ctx);
+  assert.equal(readLog(log).length, 1, "the staged change is reviewed");
+});
+
+test("review gate: staging-only edits and a first commit made during the turn are reviewed with their diff", async () => {
+  const staged = gateSetup({ FAKE_RESPONSES: JSON.stringify(["ALLOW: ok"]) });
+  fs.writeFileSync(path.join(staged.repo, "bank.py"), "class Account:\n    staged = 1\n");
+  git(staged.repo, ["add", "bank.py"]);
+  fs.writeFileSync(path.join(staged.repo, "bank.py"), "class Account:\n    staged = 1\n    worktree = 1\n");
+  await emit(staged.pi, "input", { type: "input", text: "restage", source: "interactive" }, staged.ctx);
+  const patch = path.join(makeTempDir(), "p.diff");
+  fs.writeFileSync(patch, git(staged.repo, ["diff", "--cached"]).replace("+    staged = 1", "+    staged = 2"));
+  git(staged.repo, ["reset", "-q", "bank.py"]);
+  git(staged.repo, ["apply", "--cached", patch]);
+  await emit(staged.pi, "tool_call", { type: "tool_call", toolName: "bash", input: { command: "git apply --cached p.diff" } }, staged.ctx);
+  await emit(staged.pi, "agent_before_settle", settleEvent(), staged.ctx);
+  assert.equal(readLog(staged.log).length, 1, "an index-only change is reviewed");
+  const stagedInput = readLog(staged.log)[0].input;
+  assert.match(stagedInput, /Staged changes of partly staged files[\s\S]*\+    staged = 2/, "the reviewer sees the staged content");
+
+  const { pi, log, settings } = setup({ FAKE_RESPONSES: JSON.stringify(["ALLOW: ok"]) });
+  const repo = fs.realpathSync(makeTempDir("p4r-first-"));
+  git(repo, ["init", "-q", "-b", "main"]);
+  git(repo, ["config", "user.email", "t@example.com"]);
+  git(repo, ["config", "user.name", "t"]);
+  settings.setGate(repo, true);
+  const ctx = fakeCtx(repo);
+  await emit(pi, "input", { type: "input", text: "create and commit", source: "interactive" }, ctx);
+  fs.writeFileSync(path.join(repo, "app.py"), "print('first commit body')\n");
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "first"]);
+  await emit(pi, "tool_call", { type: "tool_call", toolName: "bash", input: { command: "git commit" } }, ctx);
+  await emit(pi, "agent_before_settle", settleEvent(), ctx);
+  const input = readLog(log).at(-1).input;
+  assert.match(input, /Commits made during the previous turn[\s\S]*first/);
+  assert.match(input, /first commit body/);
 });

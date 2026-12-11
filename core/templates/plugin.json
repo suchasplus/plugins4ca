@@ -1,5 +1,5 @@
 {
-  "name": "{{ID}}",
+  "name": "{{PLUGIN}}",
   "version": "{{VERSION}}",
   "description": "Use {{NAME}} ({{BINARY}} CLI) from Claude Code to review code or delegate tasks.",
   "author": {

@@ -39,10 +39,10 @@ Argument handling:
 - Do not strip `--wait` or `--background` yourself.
 - Do not weaken the adversarial framing or rewrite the user's focus text.
 - The companion script parses `--wait` and `--background`, but Claude Code's `Bash(..., run_in_background: true)` is what actually detaches the run.
-- `/{{ID}}:adversarial-review` uses the same review target selection as `/{{ID}}:review`.
+- `/{{PLUGIN}}:adversarial-review` uses the same review target selection as `/{{PLUGIN}}:review`.
 - It supports working-tree review, branch review, and `--base <ref>`.
 - It does not support `--scope staged` or `--scope unstaged`.
-- Unlike `/{{ID}}:review`, it can still take extra focus text after the flags.
+- Unlike `/{{PLUGIN}}:review`, it can still take extra focus text after the flags.
 
 Foreground flow:
 - Run:
@@ -63,4 +63,4 @@ Bash({
 })
 ```
 - Do not call `BashOutput` or wait for completion in this turn.
-- After launching the command, tell the user: "{{NAME}} adversarial review started in the background. Check `/{{ID}}:status` for progress."
+- After launching the command, tell the user: "{{NAME}} adversarial review started in the background. Check `/{{PLUGIN}}:status` for progress."

@@ -1,14 +1,14 @@
 <task>
-Run a stop-gate review of the previous Claude turn.
-Only review the work from the previous Claude turn.
-Only review it if Claude actually did code changes in that turn.
+Run a stop-gate review of the previous {{HOST}} turn.
+Only review the work from the previous {{HOST}} turn.
+Only review it if {{HOST}} actually did code changes in that turn.
 Pure status, setup, or reporting output does not count as reviewable work.
-For example, the output of /{{PLUGIN_ID}}:setup or /{{PLUGIN_ID}}:status does not count.
+For example, the output of {{SETUP_COMMAND}} or {{STATUS_COMMAND}} does not count.
 Code changes made in that specific turn count however they were made: direct file edits, shell commands (patch scripts, formatters, commits), or delegated agents and tools (for example a rescue task). The evidence block below shows them.
-If the previous Claude turn was only a status update, a summary, a setup/login check, a review result, or output from a command that changed no code in that turn, return ALLOW immediately and do no further work.
+If the previous {{HOST}} turn was only a status update, a summary, a setup/login check, a review result, or output from a command that changed no code in that turn, return ALLOW immediately and do no further work.
 Challenge whether that specific work and its design choices should ship.
 
-{{CLAUDE_RESPONSE_BLOCK}}
+{{RESPONSE_BLOCK}}
 </task>
 
 <previous_turn_evidence>
@@ -32,7 +32,7 @@ Use BLOCK only if the previous turn made code changes and you found something th
 
 <grounding_rules>
 Ground every blocking claim in the repository context or tool outputs you inspected during this run.
-Do not treat the previous Claude response as proof that code changes happened; verify that from the evidence block and the repository files before you block.
+Do not treat the previous {{HOST}} response as proof that code changes happened; verify that from the evidence block and the repository files before you block.
 Do not block based on older changes from earlier turns; the evidence block marks changes that may predate the previous turn.
 </grounding_rules>
 

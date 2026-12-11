@@ -6,7 +6,7 @@ import { makeRepo, pluginLib, REPO_ROOT } from "./helpers.mjs";
 
 const { runReview, withRunWarning } = await import(pluginLib("devin", "review-run.mjs"));
 const devin = (await import(pluginLib("devin", "backends/devin.mjs"))).default;
-const ROOT = path.join(REPO_ROOT, "plugins", "devin");
+const ROOT = path.join(REPO_ROOT, "plugins", "cc-devin");
 
 const VALID = JSON.stringify({ verdict: "approve", summary: "Looks fine.", findings: [], next_steps: [] });
 

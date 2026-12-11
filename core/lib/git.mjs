@@ -309,7 +309,13 @@ export function worktreeFingerprint(cwd) {
   }
   const hash = crypto.createHash("sha256").update(status.stdout);
   const diff = git(cwd, ["diff", "HEAD", "--no-ext-diff", "--binary"], { maxBuffer: 256 * 1024 * 1024 });
-  hash.update(diff.status === 0 ? diff.stdout : git(cwd, ["diff", "--no-ext-diff", "--binary"]).stdout);
+  hash.update(diff.status === 0 ? diff.stdout : "(no HEAD)");
+  // The index separately: staging-only changes (`git apply --cached` on an "MM" file, or
+  // re-staging an edit before the first commit) leave status and the HEAD diff unchanged.
+  for (const args of [["diff", "--cached", "--no-ext-diff", "--binary"], ["diff", "--no-ext-diff", "--binary"]]) {
+    hash.update("\0");
+    hash.update(git(cwd, args, { maxBuffer: 256 * 1024 * 1024 }).stdout);
+  }
   for (const file of splitNul(git(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]).stdout)) {
     try {
       const stat = fs.lstatSync(path.join(cwd, file));
@@ -319,6 +325,26 @@ export function worktreeFingerprint(cwd) {
     }
   }
   return hash.digest("hex");
+}
+
+/** The empty tree's id in this repository's hash format (sha1 or sha256). */
+export function emptyTreeId(cwd) {
+  const result = git(cwd, ["hash-object", "-t", "tree", "--stdin"], { input: "" });
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+export function currentHead(cwd) {
+  const head = git(cwd, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  return head.status === 0 ? head.stdout.trim() : null;
+}
+
+/** worktreeFingerprint plus HEAD, so commits made meanwhile count as changes too. */
+export function repoStateFingerprint(cwd) {
+  const tree = worktreeFingerprint(cwd);
+  if (tree === null) {
+    return null;
+  }
+  return `${currentHead(cwd) ?? "(no commits)"}:${tree}`;
 }
 
 export function resolveGitDir(cwd) {

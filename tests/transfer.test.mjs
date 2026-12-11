@@ -118,7 +118,7 @@ for (const id of BACKENDS) {
     assert.match(result.stdout, /^State: transfer bug half fixed\. Next: reorder debit\.\n/);
     assert.match(result.stdout, /Transferred from Claude Code transcript: .*sess-1\.jsonl/);
     assert.match(result.stdout, new RegExp(`Continue in .*: \`${{ pi: "pi --session", agy: "agy --conversation", devin: "devin --resume" }[id]} `));
-    assert.match(result.stdout, new RegExp(`/${id}:rescue --resume`));
+    assert.match(result.stdout, new RegExp(`/cc-${id}:rescue --resume`));
     assert.doesNotMatch(result.stdout, /Rerun with --write/);
 
     const call = readLog(log)[0];

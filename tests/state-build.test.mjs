@@ -36,7 +36,9 @@ test("plugin data dir ignores CLAUDE_PLUGIN_DATA that belongs to another plugin"
   assert.equal(state.OWN_PLUGIN_DATA_ENV, "PI_PLUGIN_DATA");
   assert.equal(state.resolvePluginDataDir({ PI_PLUGIN_DATA: "/own" }), "/own");
   assert.equal(state.resolvePluginDataDir({ CLAUDE_PLUGIN_DATA: "/x/data/grok-build-xai" }), null);
-  assert.equal(state.resolvePluginDataDir({ CLAUDE_PLUGIN_DATA: "/x/data/pi-plugin4review" }), "/x/data/pi-plugin4review");
+  assert.equal(state.resolvePluginDataDir({ CLAUDE_PLUGIN_DATA: "/x/data/cc-pi-plugin4review" }), "/x/data/cc-pi-plugin4review");
+  // The pre-rename plugin's data dir belongs to another (old) plugin now.
+  assert.equal(state.resolvePluginDataDir({ CLAUDE_PLUGIN_DATA: "/x/data/pi-plugin4review" }), null);
   assert.equal(state.resolvePluginDataDir({}), null);
   withEnv({ PI_PLUGIN_DATA: undefined, CLAUDE_PLUGIN_DATA: "/x/data/codex-openai" }, () => {
     assert.ok(state.resolveStateDir(makeRepo()).includes("pi-companion"));
@@ -116,11 +118,17 @@ test("build output is current and every template placeholder is resolved", () =>
   const check = spawnSync(process.execPath, [path.join(REPO_ROOT, "scripts", "build.mjs"), "--check"], { encoding: "utf8" });
   assert.equal(check.status, 0, check.stderr);
   const marketplace = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, ".claude-plugin", "marketplace.json"), "utf8"));
-  assert.deepEqual(marketplace.plugins.map((p) => p.name), BACKENDS);
+  assert.deepEqual(marketplace.plugins.map((p) => p.name), BACKENDS.map((id) => `cc-${id}`));
+  assert.deepEqual(marketplace.plugins.map((p) => p.source), BACKENDS.map((id) => `./plugins/cc-${id}`));
   for (const id of BACKENDS) {
-    const root = path.join(REPO_ROOT, "plugins", id);
+    const root = path.join(REPO_ROOT, "plugins", `cc-${id}`);
     const manifest = JSON.parse(fs.readFileSync(path.join(root, ".claude-plugin", "plugin.json"), "utf8"));
-    assert.equal(manifest.name, id);
+    assert.equal(manifest.name, `cc-${id}`);
+    // Every slash command and subagent reference uses the plugin's cc- namespace.
+    for (const file of fs.readdirSync(path.join(root, "commands"))) {
+      const text = fs.readFileSync(path.join(root, "commands", file), "utf8");
+      assert.doesNotMatch(text, new RegExp(`(^|[\\s\`"(])/?${id}:`, "m"), `${id}/commands/${file} uses the old namespace`);
+    }
     JSON.parse(fs.readFileSync(path.join(root, "hooks", "hooks.json"), "utf8"));
     for (const dir of ["commands", "agents", "skills"]) {
       const files = fs.readdirSync(path.join(root, dir), { recursive: true }).filter((f) => f.endsWith(".md"));
@@ -140,6 +148,24 @@ test("build output is current and every template placeholder is resolved", () =>
     assert.ok(fs.existsSync(path.join(root, "skills", `${id}-cli-runtime`, "SKILL.md")));
     assert.match(fs.readFileSync(path.join(root, "scripts", "lib", "backend.mjs"), "utf8"), new RegExp(`backends/${id}\\.mjs`));
   }
+});
+
+test("pi packages are pi-<id>, carry the gate prompt and leave out Claude Code-only files", () => {
+  for (const id of ["agy", "devin"]) {
+    const root = path.join(REPO_ROOT, "pi-packages", `pi-${id}`);
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+    assert.equal(manifest.name, `pi-${id}`);
+    assert.deepEqual(manifest.pi.extensions, ["./extensions/index.mjs"]);
+    assert.ok(fs.existsSync(path.join(root, "prompts", "stop-review-gate.md")));
+    assert.ok(fs.existsSync(path.join(root, "lib", "review-gate.mjs")));
+    for (const ccOnly of ["state.mjs", "job-control.mjs", "tracked-jobs.mjs", "claude-transfer.mjs"]) {
+      assert.ok(!fs.existsSync(path.join(root, "lib", ccOnly)), `${id}: ${ccOnly}`);
+    }
+    const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+    assert.ok(!/\{\{[A-Z_]+\}\}/.test(readme), `${id}: unresolved placeholder`);
+    assert.match(readme, new RegExp(`/${id}-setup --enable-review-gate`));
+  }
+  assert.ok(!fs.existsSync(path.join(REPO_ROOT, "pi-packages", "pi-pi")), "no pi package for the pi backend");
 });
 
 test("build helpers detect drift and render effort hints", async () => {

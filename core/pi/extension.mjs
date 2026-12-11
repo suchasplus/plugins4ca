@@ -6,6 +6,10 @@
 // pi stays usable; their results are added to the session as messages without starting a
 // turn. The <id>_review / <id>_task tools let pi's model call the CLI itself, in the
 // foreground, cancellable with Esc.
+//
+// The optional review gate (/<id>-setup --enable-review-gate, per repository) reviews what
+// pi changed before it settles (agent_before_settle) and, on BLOCK, has pi continue to fix
+// the findings: the only place this extension starts a turn, and only once opted in.
 
 import fs from "node:fs";
 import os from "node:os";
@@ -17,12 +21,41 @@ import backend from "../lib/backend.mjs";
 import { parseArgs, splitRawArgumentString } from "../lib/args.mjs";
 import { renderReviewResult } from "../lib/render.mjs";
 import { buildTaskPrompt, READ_ONLY_TASK_FOOTER, runReview, runTurnWithRecovery, withRunWarning } from "../lib/review-run.mjs";
+import { currentHead, emptyTreeId, repoStateFingerprint } from "../lib/git.mjs";
+import { resolveToolPath } from "../lib/pi-read-guard.mjs";
+import { buildReviewGatePrompt, parseReviewGateOutput } from "../lib/review-gate.mjs";
+import { buildTurnEvidence, mayHaveIndirectChanges } from "../lib/turn-evidence.mjs";
 import { resolveWorkspaceRoot } from "../lib/workspace.mjs";
 
 const PACKAGE_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const TOOL_OUTPUT_MAX_BYTES = 48 * 1024;
 const MAX_REMEMBERED_JOBS = 20;
 const SHUTDOWN_WAIT_MS = 10_000;
+// Kitty keyboard protocol: CSI 27 [; modifiers [: event]] u. Caps Lock (64) and Num Lock
+// (128) may be reported as modifiers; a release event (3) is not a key press.
+const KITTY_ESCAPE = /^\x1b\[27(?:;(\d+)(?::(\d+))?)?u$/;
+const LOCK_MODIFIERS = 64 | 128;
+
+/** True for an unmodified Esc press as raw terminal input (legacy or kitty encoding). */
+export function isEscapeInput(data) {
+  if (data === "\x1b") {
+    return true;
+  }
+  const match = KITTY_ESCAPE.exec(String(data ?? ""));
+  if (!match) {
+    return false;
+  }
+  const modifiers = match[1] ? Number(match[1]) - 1 : 0;
+  const eventType = match[2] ? Number(match[2]) : 1;
+  return (modifiers & ~LOCK_MODIFIERS) === 0 && eventType !== 3;
+}
+// Gate continuations per user prompt: after this many BLOCKs pi may settle anyway.
+export const MAX_GATE_BLOCKS = 3;
+// pi tools that cannot change files. Edits are recorded by path; bash and any other tool
+// (other extensions, MCP) may change files indirectly.
+const PI_EDIT_TOOLS = new Set(["edit", "write"]);
+const PI_SHELL_TOOLS = new Set(["bash"]);
+const PI_READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const CONTINUE_PROMPT =
   "Continue from the current thread state. Pick the next highest-value step and follow through until the task is resolved.";
 
@@ -58,7 +91,7 @@ export function agentDir(env = process.env) {
 
 // ---------------------------------------------------------------- per-repo settings
 
-/** Workspace-trust opt-ins live in <pi agent dir>/<id>-review.json, keyed by repo root. */
+/** Per-repo opt-ins (workspace trust, review gate) live in <pi agent dir>/<id>-review.json. */
 export function createSettingsStore(file) {
   const read = () => {
     try {
@@ -74,20 +107,30 @@ export function createSettingsStore(file) {
     fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, "utf8");
     fs.renameSync(tmp, file);
   };
+  const toggleList = (key, root, enabled) => {
+    const data = read();
+    const set = new Set(Array.isArray(data[key]) ? data[key] : []);
+    if (enabled) {
+      set.add(root);
+    } else {
+      set.delete(root);
+    }
+    write({ ...data, [key]: [...set].sort() });
+  };
   return {
     file,
+    isGateEnabled(root) {
+      const list = read().reviewGate;
+      return Array.isArray(list) && list.includes(root);
+    },
+    setGate(root, enabled) {
+      toggleList("reviewGate", root, enabled);
+    },
     isTrusted(root) {
       return Array.isArray(read().trustedWorkspaces) && read().trustedWorkspaces.includes(root);
     },
     setTrusted(root, trusted) {
-      const data = read();
-      const set = new Set(Array.isArray(data.trustedWorkspaces) ? data.trustedWorkspaces : []);
-      if (trusted) {
-        set.add(root);
-      } else {
-        set.delete(root);
-      }
-      write({ ...data, trustedWorkspaces: [...set].sort() });
+      toggleList("trustedWorkspaces", root, trusted);
     }
   };
 }
@@ -172,6 +215,67 @@ function renderReviewOutcome(result) {
     return `${text}\n${result.run.error}\n`;
   }
   return text;
+}
+
+// ---------------------------------------------------------------- review gate
+
+function messageText(message) {
+  if (!message || message.role !== "assistant") {
+    return "";
+  }
+  if (typeof message.content === "string") {
+    return message.content;
+  }
+  return (Array.isArray(message.content) ? message.content : [])
+    .filter((part) => part?.type === "text" && typeof part.text === "string")
+    .map((part) => part.text)
+    .join("");
+}
+
+/** The last assistant text in an agent_before_settle context preview. */
+export function lastAssistantText(context) {
+  const messages = context?.contextMessages ?? context?.llmMessages ?? [];
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const text = messageText(messages[index]).trim();
+    if (text) {
+      return text;
+    }
+  }
+  return "";
+}
+
+/** What pi did since the last user prompt, in turn-evidence's activity shape. */
+export function createActivity(cwd, startedAt = new Date().toISOString()) {
+  return { cwd, files: new Set(), usedShell: false, otherTools: new Set(), startedAt, baseline: null, baseHead: null, blocks: 0 };
+}
+
+export function recordToolCall(activity, event, { id, home = os.homedir() } = {}) {
+  const name = String(event?.toolName ?? "");
+  const input = event?.input ?? {};
+  if (PI_EDIT_TOOLS.has(name)) {
+    const target = input.path ?? input.file_path;
+    if (typeof target === "string" && target) {
+      // Resolve the way pi's tools do ("@" prefix, "~" for home), or the evidence would
+      // look at a path that was never edited.
+      activity.files.add(resolveToolPath(target, activity.cwd, home));
+    }
+  } else if (PI_SHELL_TOOLS.has(name)) {
+    activity.usedShell = true;
+  } else if (PI_READ_ONLY_TOOLS.has(name) || name === `${id}_review` || (name === `${id}_task` && !input.write)) {
+    // Cannot change files.
+  } else if (name) {
+    activity.otherTools.add(name);
+  }
+}
+
+export function activityForEvidence(activity) {
+  return {
+    files: [...activity.files],
+    usedShell: activity.usedShell,
+    otherTools: [...activity.otherTools],
+    startedAt: activity.startedAt,
+    baseHead: activity.baseHead
+  };
 }
 
 // ---------------------------------------------------------------- extension
@@ -383,6 +487,43 @@ export function createExtension({
     };
   }
 
+  const GATE_MANUAL_HINT = `Run /${ID}-review --wait manually, or turn the gate off with \`${SETUP_COMMAND} --disable-review-gate\`.`;
+
+  /** One read-only, ephemeral backend turn that answers ALLOW or BLOCK for pi's changes. */
+  async function runReviewGate(job, root, activity, lastResponse) {
+    ensureAvailable(root);
+    const prompt = buildReviewGatePrompt(rootDir, {
+      host: "pi",
+      setupCommand: SETUP_COMMAND,
+      statusCommand: `/${ID}-status`,
+      lastResponse,
+      evidence: buildTurnEvidence(root, activityForEvidence(activity))
+    });
+    const run = await turnImpl(
+      adapter,
+      {
+        cwd: root,
+        prompt,
+        write: false,
+        ephemeral: true,
+        model: null,
+        effort: null,
+        resumeSessionId: null,
+        trustWorkspace: Boolean(adapter.supportsWorkspaceTrust && settings.isTrusted(root)),
+        setupCommand: SETUP_COMMAND
+      },
+      { ...turnOptions, signal: job.controller.signal, onProgress: progressFor(job) }
+    );
+    if (run.cancelled) {
+      return { ok: false, cancelled: true, reason: `The ${NAME} review gate was cancelled.` };
+    }
+    if (!run.ok) {
+      // A failed run never passes as ALLOW, even if it printed one before failing.
+      return { ok: false, reason: `The stop-time ${NAME} review failed: ${run.error ?? "unknown error"}. ${GATE_MANUAL_HINT}` };
+    }
+    return parseReviewGateOutput(run.finalMessage, { name: NAME, manualHint: GATE_MANUAL_HINT });
+  }
+
   // ------------------------------------------------------------ registration
 
   return function register(pi) {
@@ -456,8 +597,12 @@ export function createExtension({
       }
     };
 
+    // What pi changed since the last user prompt, for the review gate.
+    let activity = null;
+
     pi.on("session_start", (_event, ctx) => {
       generation += 1;
+      activity = null;
       currentUi = ctx.hasUI ? ctx.ui : null;
       rebuildResumeTargets(ctx);
     });
@@ -466,6 +611,7 @@ export function createExtension({
       // A different branch is a different conversation: jobs started on the old branch
       // keep running but may not post into, or set resume targets for, this one.
       generation += 1;
+      activity = null;
       rebuildResumeTargets(ctx);
     });
 
@@ -488,6 +634,130 @@ export function createExtension({
         ]);
         clearTimeout(capTimer);
       }
+    });
+
+    pi.on("input", (event, ctx) => {
+      if (event?.streamingBehavior) {
+        return undefined; // Steering a running turn: still the same piece of work.
+      }
+      const cwd = ctx?.cwd ?? process.cwd();
+      activity = createActivity(cwd);
+      try {
+        const root = resolveWorkspaceRoot(cwd);
+        if (settings.isGateEnabled(root)) {
+          activity.baseline = repoStateFingerprint(root);
+          // No commits yet: the empty tree is the baseline, so a first commit made during
+          // the turn is still shown as a diff.
+          activity.baseHead = currentHead(root) ?? emptyTreeId(root);
+        }
+      } catch {
+        // Not a repository: the gate never runs here.
+      }
+      return undefined;
+    });
+
+    pi.on("tool_call", (event, ctx) => {
+      activity ??= createActivity(ctx?.cwd ?? process.cwd(), null);
+      recordToolCall(activity, event, { id: ID });
+      return undefined; // Observe only: never block a tool.
+    });
+
+    // Gate warnings must be visible in print/JSON mode too, where there is no UI.
+    const gateWarning = (ctx, message) => {
+      notify(message, "warning");
+      if (!ctx?.hasUI) {
+        process.stderr.write(`[${ID}] ${message}\n`);
+      }
+    };
+
+    pi.on("agent_before_settle", async (event, ctx) => {
+      if (event?.outcome !== "completed" || ctx?.signal?.aborted) {
+        return undefined;
+      }
+      const cwd = ctx?.cwd ?? activity?.cwd ?? process.cwd();
+      let root;
+      try {
+        root = resolveWorkspaceRoot(cwd);
+      } catch {
+        return undefined;
+      }
+      if (!settings.isGateEnabled(root)) {
+        return undefined;
+      }
+      const current = activity ?? createActivity(cwd, null);
+      activity = current;
+      const changed = current.baseline
+        ? repoStateFingerprint(root) !== current.baseline
+        : current.files.size > 0 || mayHaveIndirectChanges(activityForEvidence(current));
+      if (!changed) {
+        return undefined; // Nothing in the repository changed: no review needed.
+      }
+      if (current.blocks >= MAX_GATE_BLOCKS) {
+        gateWarning(ctx, `${NAME} review gate blocked ${MAX_GATE_BLOCKS} times for this prompt; letting pi stop. Run /${ID}-review to check again.`);
+        return undefined;
+      }
+      currentUi = ctx?.hasUI ? ctx.ui : currentUi;
+      const job = startJob("review gate", `${NAME} review gate`);
+      const abort = () => job.controller.abort();
+      // agent_before_settle runs after the agent run has ended, so ctx.signal is usually
+      // gone and pi's Esc only flags the boundary. Watch the terminal for Esc ourselves
+      // (without consuming it, so pi still drops the continuation) and keep
+      // /<id>-cancel and any signal pi does provide working.
+      ctx?.signal?.addEventListener?.("abort", abort, { once: true });
+      let stopWatchingInput = null;
+      try {
+        stopWatchingInput = ctx?.hasUI
+          ? ctx.ui.onTerminalInput?.((data) => {
+              if (isEscapeInput(data)) {
+                abort();
+              }
+              return undefined;
+            }) ?? null
+          : null;
+      } catch {
+        stopWatchingInput = null;
+      }
+      let verdict;
+      try {
+        verdict = await runReviewGate(job, root, current, lastAssistantText(event.context));
+      } catch (error) {
+        verdict = { ok: false, reason: `The stop-time ${NAME} review failed: ${error.message} ${GATE_MANUAL_HINT}` };
+      } finally {
+        ctx?.signal?.removeEventListener?.("abort", abort);
+        try {
+          stopWatchingInput?.();
+        } catch {
+          // A stale UI: nothing left to unsubscribe from.
+        }
+      }
+      finishJob(job, verdict.cancelled ? "cancelled" : verdict.ok ? "completed" : "failed", shorten(verdict.reason ?? "ALLOW"));
+      if (verdict.ok) {
+        notify(`${NAME} review gate: no blocking issues.`);
+        return undefined;
+      }
+      if (verdict.cancelled) {
+        notify(`${NAME} review gate cancelled.`, "warning");
+        return undefined;
+      }
+      if (!verdict.finding) {
+        // The review itself failed (CLI, login, quota): asking pi to fix that would loop.
+        gateWarning(ctx, verdict.reason);
+        return undefined;
+      }
+      current.blocks += 1;
+      return {
+        entries: [
+          ...(event.entries ?? []),
+          {
+            type: "custom_message",
+            customType: `${ID}-review-gate`,
+            content: `${verdict.reason}\n\nFix these issues, then finish your reply. (${NAME} review gate, block ${current.blocks} of ${MAX_GATE_BLOCKS}; \`${SETUP_COMMAND} --disable-review-gate\` turns it off.)`,
+            display: true,
+            details: { job: job.id, reason: verdict.reason, block: current.blocks }
+          }
+        ],
+        continue: true
+      };
     });
 
     for (const kind of ["review", "adversarial"]) {
@@ -577,13 +847,21 @@ export function createExtension({
     });
 
     pi.registerCommand(`${ID}-setup`, {
-      description: `Check the ${NAME} CLI and login${adapter.supportsWorkspaceTrust ? " [--trust-workspace|--untrust-workspace]" : ""}`,
+      description: `Check the ${NAME} CLI and login [--enable-review-gate|--disable-review-gate]${adapter.supportsWorkspaceTrust ? " [--trust-workspace|--untrust-workspace]" : ""}`,
       handler: async (raw, ctx) => {
         const { options } = parseArgs(splitRawArgumentString(raw ?? ""), {
-          booleanOptions: ["trust-workspace", "untrust-workspace"]
+          booleanOptions: ["trust-workspace", "untrust-workspace", "enable-review-gate", "disable-review-gate"]
         });
         const root = resolveWorkspaceRoot(ctx.cwd);
         const lines = [];
+        if (options["enable-review-gate"] || options["disable-review-gate"]) {
+          settings.setGate(root, Boolean(options["enable-review-gate"]));
+          lines.push(
+            options["enable-review-gate"]
+              ? `Review gate on for ${root}: before pi finishes a reply that changed this repository, ${NAME} reviews the changes and pi keeps working on blocking findings.`
+              : `Review gate off for ${root}.`
+          );
+        }
         if (options["trust-workspace"] || options["untrust-workspace"]) {
           if (!adapter.supportsWorkspaceTrust) {
             lines.push(`${NAME} has no workspace-trust setting.`);
@@ -607,6 +885,7 @@ export function createExtension({
         } else {
           lines.push(adapter.installHint);
         }
+        lines.push(`Review gate for ${root}: ${settings.isGateEnabled(root) ? "on" : "off"}`);
         if (adapter.supportsWorkspaceTrust) {
           lines.push(`Workspace trust for ${root}: ${settings.isTrusted(root) ? "on" : "off"} (settings: ${settings.file})`);
         }

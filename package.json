@@ -13,6 +13,6 @@
     "check": "node scripts/build.mjs --check",
     "pretest": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
-    "coverage": "node scripts/build.mjs && node --test --experimental-test-coverage --test-coverage-include='plugins/pi/scripts/**' --test-coverage-include='plugins/agy/scripts/lib/backends/agy.mjs' --test-coverage-include='plugins/devin/scripts/lib/backends/devin.mjs' --test-coverage-include='scripts/build.mjs' --test-coverage-include='pi-packages/devin/extensions/**' tests/*.test.mjs"
+    "coverage": "node scripts/build.mjs && node --test --experimental-test-coverage --test-coverage-include='plugins/cc-pi/scripts/**' --test-coverage-include='plugins/cc-agy/scripts/lib/backends/agy.mjs' --test-coverage-include='plugins/cc-devin/scripts/lib/backends/devin.mjs' --test-coverage-include='scripts/build.mjs' --test-coverage-include='pi-packages/pi-devin/extensions/**' tests/*.test.mjs"
   }
 }

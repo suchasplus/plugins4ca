@@ -207,15 +207,15 @@ export function buildTurnEvidence(repoRoot, activity, { maxBytes = DEFAULT_EVIDE
     }
   }
   const indirect = mayHaveIndirectChanges(activity);
-  if (indirect && activity.startedAt) {
-    // Commits made during the turn leave a clean tree; recover HEAD as of the turn's start
-    // from the reflog and show what was committed since.
-    const baseline = git(repoRoot, ["rev-parse", "--verify", "--quiet", `HEAD@{${activity.startedAt}}`])?.trim();
+  if (indirect && (activity.baseHead || activity.startedAt)) {
+    // Commits made during the turn leave a clean tree. Hosts that saw the turn start (pi)
+    // pass HEAD as it was then; otherwise recover it from the reflog by the turn's start time.
+    const baseline = activity.baseHead || git(repoRoot, ["rev-parse", "--verify", "--quiet", `HEAD@{${activity.startedAt}}`])?.trim();
     const head = git(repoRoot, ["rev-parse", "HEAD"])?.trim();
     if (baseline && head && baseline !== head) {
       sections.push(
         "## Commits made during the previous turn",
-        git(repoRoot, ["log", "--oneline", `${baseline}..${head}`])?.trim() || "(none)",
+        git(repoRoot, ["log", "--oneline", ...(git(repoRoot, ["cat-file", "-t", baseline])?.trim() === "tree" ? [head] : [`${baseline}..${head}`])])?.trim() || "(none)",
         "## Diff of those commits",
         git(repoRoot, ["diff", "--no-ext-diff", baseline, head])?.trim() || "(none)"
       );
@@ -235,6 +235,18 @@ export function buildTurnEvidence(repoRoot, activity, { maxBytes = DEFAULT_EVIDE
     );
     if (changed.length > 0) {
       sections.push("## Other uncommitted changes against HEAD", diffAgainstHead(repoRoot, changed).trim() || "(none)");
+    }
+    // A diff against HEAD shows the worktree only. Where the index differs from both HEAD
+    // and the worktree (status "MM", "AM"), show the staged version too: a reviewer
+    // without git could not see it otherwise.
+    const partlyStaged = splitNul(git(repoRoot, ["status", "--porcelain=v1", "-z", "--untracked-files=no"]) ?? "")
+      .filter((entry) => entry.length > 3 && entry[0] !== " " && entry[1] !== " " && entry[0] !== "R" && entry[0] !== "C")
+      .map((entry) => entry.slice(3));
+    if (partlyStaged.length > 0) {
+      sections.push(
+        "## Staged changes of partly staged files (index against HEAD)",
+        git(repoRoot, ["diff", "--cached", "--no-ext-diff", "--", ...partlyStaged])?.trim() || "(none)"
+      );
     }
     if (newFiles.length > 0) {
       sections.push("## Other new files", newFiles.map((file) => formatUntrackedFile(repoRoot, file)).join("\n\n"));

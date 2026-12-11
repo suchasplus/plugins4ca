@@ -169,7 +169,7 @@ for (const id of BACKENDS) {
       return snapshot?.job?.status === "running" && snapshot.job.childPid ? snapshot.job : null;
     });
     assert.ok(isAlive(running.childPid));
-    assert.match(runCompanion(id, ["status"], { cwd: repo, env }).stdout, new RegExp(`/${id}:cancel ${jobId}`));
+    assert.match(runCompanion(id, ["status"], { cwd: repo, env }).stdout, new RegExp(`/cc-${id}:cancel ${jobId}`));
 
     const cancelled = runCompanionJson(id, ["cancel", jobId], { cwd: repo, env });
     assert.equal(cancelled.json.status, "cancelled");
@@ -239,7 +239,7 @@ test("devin: workspace trust is opt-in per repository", () => {
   const { env, log } = fakeEnv("devin", { FAKE_MODE: "untrusted" });
   const refused = runCompanionJson("devin", ["review"], { cwd: repo, env });
   assert.equal(refused.status, 1);
-  assert.match(refused.json.parseError, /--trust-workspace/);
+  assert.match(refused.json.parseError, /`\/cc-devin:setup --trust-workspace`/);
 
   const setup = runCompanion("devin", ["setup", "--trust-workspace"], { cwd: repo, env });
   assert.match(setup.stdout, /workspace trusted for plugin runs: yes/);

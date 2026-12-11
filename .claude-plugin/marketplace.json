@@ -9,31 +9,31 @@
   },
   "plugins": [
     {
-      "name": "pi",
+      "name": "cc-pi",
       "description": "Use Pi (pi CLI) from Claude Code to review code or delegate tasks.",
       "version": "0.1.0",
       "author": {
         "name": "plugin4review"
       },
-      "source": "./plugins/pi"
+      "source": "./plugins/cc-pi"
     },
     {
-      "name": "agy",
+      "name": "cc-agy",
       "description": "Use Antigravity (agy CLI) from Claude Code to review code or delegate tasks.",
       "version": "0.1.0",
       "author": {
         "name": "plugin4review"
       },
-      "source": "./plugins/agy"
+      "source": "./plugins/cc-agy"
     },
     {
-      "name": "devin",
+      "name": "cc-devin",
       "description": "Use Devin (devin CLI) from Claude Code to review code or delegate tasks.",
       "version": "0.1.0",
       "author": {
         "name": "plugin4review"
       },
-      "source": "./plugins/devin"
+      "source": "./plugins/cc-devin"
     }
   ]
 }

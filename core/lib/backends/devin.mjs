@@ -5,7 +5,7 @@ import process from "node:process";
 
 import { resolveGitDir } from "../git.mjs";
 import { runCommand, stripAnsi } from "../process.mjs";
-import { checkBinary, confineReadPaths, emitProgress, firstLine, resolveBinary, sensitiveReadPaths, shorten } from "./common.mjs";
+import { ccPluginName, checkBinary, confineReadPaths, emitProgress, firstLine, resolveBinary, sensitiveReadPaths, shorten } from "./common.mjs";
 
 // A repository's own `.devin/config.json` outranks the user config, so a reviewed repo can
 // allow `exec`/`Write(**)`/`Read(**)` and turn a "read-only" normal-mode run into a
@@ -82,6 +82,8 @@ function readUserConfig(file) {
   }
 }
 
+// The Claude Code plugin's setup command; the pi extension passes its own.
+const DEFAULT_SETUP_COMMAND = `/${ccPluginName("devin")}:setup`;
 const devin = {
   id: "devin",
   displayName: "Devin",
@@ -146,7 +148,7 @@ const devin = {
     // actually stops the work.
     args.push("--process-model", "in-process");
     if (trustWorkspace) {
-      // Only when the user ran `/devin:setup --trust-workspace` for this repository.
+      // Only when the user ran `/cc-devin:setup --trust-workspace` (or /devin-setup in pi) for this repository.
       args.push("--respect-workspace-trust", "false");
     }
     if (model) {
@@ -156,7 +158,7 @@ const devin = {
       args.push("--resume", String(resumeSessionId));
     }
     args.push("--print");
-    return { args, stdin: null, context: { write, exportFile, setupCommand: setupCommand ?? "/devin:setup" } };
+    return { args, stdin: null, context: { write, exportFile, setupCommand: setupCommand ?? DEFAULT_SETUP_COMMAND } };
   },
 
   createParser(context = {}) {
@@ -188,7 +190,7 @@ const devin = {
         } else if (exitCode !== 0) {
           const detail = firstLine(stripAnsi(stderr)) || (signal ? `signal ${signal}` : `exit ${exitCode}`);
           error = /trust/i.test(stderr)
-            ? `devin refused to run in an untrusted workspace: ${shorten(detail, 200)}. Trust it once with \`${context.setupCommand ?? "/devin:setup"} --trust-workspace\` (or open it in \`devin\` and accept the trust prompt), then retry.`
+            ? `devin refused to run in an untrusted workspace: ${shorten(detail, 200)}. Trust it once with \`${context.setupCommand ?? DEFAULT_SETUP_COMMAND} --trust-workspace\` (or open it in \`devin\` and accept the trust prompt), then retry.`
             : `devin exited unsuccessfully: ${shorten(detail, 300)}`;
         } else if (!finalMessage) {
           error = "Devin finished without a final message.";

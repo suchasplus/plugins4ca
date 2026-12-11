@@ -7,6 +7,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import backend from "./lib/backend.mjs";
+import { ccPluginName } from "./lib/backends/common.mjs";
 import { buildTransferPrompt, parseTranscript, resolveTranscriptPath } from "./lib/claude-transfer.mjs";
 import { parseArgs, splitRawArgumentString } from "./lib/args.mjs";
 import { runBackendTurn } from "./lib/backend-run.mjs";
@@ -62,6 +63,7 @@ const DEFAULT_CONTINUE_PROMPT =
   "Continue from the current thread state. Pick the next highest-value step and follow through until the task is resolved.";
 const ID = backend.id;
 const NAME = backend.displayName;
+const PLUGIN = ccPluginName(ID);
 
 function printUsage() {
   console.log(
@@ -155,7 +157,7 @@ function firstMeaningfulLine(text, fallback) {
 function ensureBackendAvailable(cwd) {
   const availability = backend.getAvailability({ cwd, env: process.env });
   if (!availability.available) {
-    throw new Error(`${NAME} CLI is not available (${availability.detail}). ${backend.installHint} Then rerun /${ID}:setup.`);
+    throw new Error(`${NAME} CLI is not available (${availability.detail}). ${backend.installHint} Then rerun /${PLUGIN}:setup.`);
   }
 }
 
@@ -177,7 +179,7 @@ function buildSetupReport(cwd, actionsTaken = []) {
     nextSteps.push(backend.loginHint);
   }
   if (!config.stopReviewGate) {
-    nextSteps.push(`Optional: run \`/${ID}:setup --enable-review-gate\` to require a fresh review before stop.`);
+    nextSteps.push(`Optional: run \`/${PLUGIN}:setup --enable-review-gate\` to require a fresh review before stop.`);
   }
 
   return {
@@ -315,7 +317,7 @@ function resolveLatestTaskSession(workspaceRoot, options = {}) {
   const visibleJobs = filterJobsForCurrentClaudeSession(jobs);
   const activeTask = visibleJobs.find((job) => job.jobClass === "task" && (job.status === "queued" || job.status === "running"));
   if (activeTask) {
-    throw new Error(`Task ${activeTask.id} is still running. Use /${ID}:status before continuing it.`);
+    throw new Error(`Task ${activeTask.id} is still running. Use /${PLUGIN}:status before continuing it.`);
   }
   return findLatestResumableTaskJob(visibleJobs)?.threadId ?? null;
 }
@@ -402,7 +404,7 @@ function renderTransferFooter(source, sessionId) {
   if (sessionId) {
     lines.push(`Continue in ${NAME}: \`${backend.resumeCommand(sessionId)}\``);
   }
-  lines.push(`Continue from Claude Code: /${ID}:rescue --resume <next instruction> (add --write to let ${NAME} edit files)`);
+  lines.push(`Continue from Claude Code: /${PLUGIN}:rescue --resume <next instruction> (add --write to let ${NAME} edit files)`);
   return `${lines.join("\n")}\n`;
 }
 
@@ -556,7 +558,7 @@ async function handleTask(argv) {
     const payload = enqueueBackgroundJob(cwd, job, request);
     outputCommandResult(
       payload,
-      `${payload.title} started in the background as ${payload.jobId}. Check /${ID}:status ${payload.jobId} for progress.\n`,
+      `${payload.title} started in the background as ${payload.jobId}. Check /${PLUGIN}:status ${payload.jobId} for progress.\n`,
       options.json
     );
     return;
@@ -599,7 +601,7 @@ async function handleTransfer(argv) {
     const payload = enqueueBackgroundJob(cwd, job, request);
     outputCommandResult(
       payload,
-      `${payload.title} started in the background as ${payload.jobId}. Check /${ID}:status ${payload.jobId} for progress.\n`,
+      `${payload.title} started in the background as ${payload.jobId}. Check /${PLUGIN}:status ${payload.jobId} for progress.\n`,
       options.json
     );
     return;

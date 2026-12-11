@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { fakeEnv, makeRepo, makeTempDir, pluginLib, pluginScript, runCompanion, runCompanionJson } from "./helpers.mjs";
+import { fakeEnv, makeRepo, makeTempDir, pluginLib, REPO_ROOT, pluginScript, runCompanion, runCompanionJson } from "./helpers.mjs";
 
 function runHook(id, script, input, { env, args = [] }) {
   return spawnSync(process.execPath, [pluginScript(id, script), ...args], { env, input: JSON.stringify(input), encoding: "utf8", timeout: 60000 });
@@ -63,7 +63,7 @@ test("stop gate allows on ALLOW and blocks on BLOCK", () => {
   const calls = fs.readFileSync(allowEnv.log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.ok(calls[0].argv.includes("--tools"), "stop gate must run read-only");
   assert.match(calls[0].input, /Previous Claude response:\nDone\./);
-  assert.match(calls[0].input, /\/pi:setup/);
+  assert.match(calls[0].input, /\/cc-pi:setup/);
 
   const blockEnv = { ...allowEnv.env, FAKE_RESPONSES: JSON.stringify(["BLOCK: transfer still credits first"]), FAKE_COUNTER: path.join(makeTempDir(), "c") };
   const blocked = runHook("pi", "stop-review-gate-hook.mjs", { cwd: repo }, { env: blockEnv });
@@ -96,7 +96,7 @@ test("render helpers produce status, results and cancel reports", async () => {
   const job = { id: "task-1", status: "completed", kindLabel: "rescue", title: "Devin Task", threadId: "s1", jobClass: "task", write: true, summary: "did it", phase: "done", duration: "3s", logFile: "/l" };
   const detail = render.renderJobStatusReport(job);
   assert.match(detail, /Resume in Devin: devin --resume s1/);
-  assert.match(detail, /\/devin:review --wait/);
+  assert.match(detail, /\/cc-devin:review --wait/);
   const status = render.renderStatusReport({ config: { stopReviewGate: true }, running: [{ ...job, status: "running", elapsed: "1s", progressPreview: ["Calling read"] }], latestFinished: job, recent: [{ ...job, id: "task-0", status: "failed" }], needsReview: true });
   assert.match(status, /\| task-1 \| rescue \| running/);
   assert.match(status, /stop-time review gate is enabled/);
@@ -291,4 +291,31 @@ test("edits delegated to a subagent or other tools are never skipped by the gate
   const mcp = readLastTurnActivity(writeTranscript([userPrompt("x"), toolUse("mcp__github__create_file", {})]));
   assert.deepEqual(mcp.otherTools, ["mcp__github__create_file"]);
   assert.equal(mayHaveIndirectChanges(mcp), true);
+});
+
+test("review-gate lib: host-neutral prompt and every answer shape", async () => {
+  const gate = await import(pluginLib("pi", "review-gate.mjs"));
+  const root = path.join(REPO_ROOT, "plugins", "cc-pi");
+  const withResponse = gate.buildReviewGatePrompt(root, { host: "pi", setupCommand: "/x-setup", statusCommand: "/x-status", lastResponse: " Done. ", evidence: "EVIDENCE" });
+  assert.match(withResponse, /previous pi turn/);
+  assert.match(withResponse, /\/x-setup or \/x-status/);
+  assert.match(withResponse, /Previous pi response:\nDone\./);
+  assert.match(withResponse, /EVIDENCE/);
+  assert.doesNotMatch(withResponse, /\{\{|Claude/);
+  const bare = gate.buildReviewGatePrompt(root, { host: "Claude", setupCommand: "/a", statusCommand: "/b" });
+  assert.doesNotMatch(bare, /Previous Claude response/);
+  assert.match(bare, /\(no evidence collected\)/);
+
+  const opts = { name: "Pi", manualHint: "HINT" };
+  assert.deepEqual(gate.parseReviewGateOutput("**ALLOW: fine**", opts), { ok: true, reason: null });
+  const block = gate.parseReviewGateOutput("BLOCK: broken\nmore", opts);
+  assert.equal(block.finding, true);
+  assert.match(block.reason, /found issues .*: broken$/);
+  assert.match(gate.parseReviewGateOutput("BLOCK:", opts).reason, /BLOCK:$/);
+  for (const raw of ["", null, "maybe"]) {
+    const result = gate.parseReviewGateOutput(raw, opts);
+    assert.equal(result.ok, false);
+    assert.equal(result.finding, undefined);
+    assert.match(result.reason, /HINT$/);
+  }
 });
