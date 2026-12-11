@@ -1,0 +1,9 @@
+{
+  "name": "pi",
+  "version": "0.1.0",
+  "description": "Use Pi (pi CLI) from Claude Code to review code or delegate tasks.",
+  "author": {
+    "name": "plugin4review"
+  },
+  "license": "Apache-2.0"
+}

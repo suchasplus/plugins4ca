@@ -1,0 +1,32 @@
+# AGENTS.md
+
+## Layout
+
+- `core/` is the only source of truth:
+  - `core/companion.mjs` is the command entry point: setup, review, adversarial-review, task, status, result, cancel.
+  - `core/*-hook.mjs` are the SessionStart/SessionEnd and Stop hooks.
+  - `core/lib/` holds the shared runtime: git context, state, jobs, rendering, the runner, and structured-output parsing.
+  - `core/lib/backends/{pi,agy,devin}.mjs` are the per-CLI adapters. `common.mjs` documents the adapter contract.
+  - `core/lib/review-run.mjs` is the host-neutral review pipeline (context → prompt → run → JSON validation/repair) used by both hosts.
+  - `core/pi/extension.mjs` is the pi extension: commands, model tools, background jobs.
+  - `core/prompts/`, `core/schemas/` and `core/templates/` hold prompts, the review JSON schema, and the command/agent/skill/hook/manifest templates (`{{PLACEHOLDERS}}`).
+- `plugins/<id>/` is **generated** by `npm run build`; never edit it by hand. Claude Code copies each plugin directory on install, so every plugin carries its own copy of the runtime, plus a generated `scripts/lib/backend.mjs` that selects its adapter.
+- `pi-packages/<id>/` (for each id in `PI_PACKAGE_IDS`, currently only `devin`) is a generated pi package: `extensions/index.mjs`, which comes from `core/pi/extension.mjs`, plus `lib/`, prompts and schemas. Never edit it by hand either.
+- `.claude-plugin/marketplace.json` is generated too.
+
+## Rules
+
+- After changing anything in `core/` or `scripts/build.mjs`, run `npm run build`. `npm run check` (and the build test) fails if `plugins/` is stale.
+- Read-only runs must stay read-only. Review, adversarial-review, the stop gate, and `task` without `--write` must never pass a write-capable flag. `tests/adapters.test.mjs` pins the argv for every backend.
+- The pi extension runs inside pi's process. It must never register process signal handlers (it passes `forwardSignals: false`), and it cancels through `AbortSignal`. Its results must not start a pi turn (`triggerTurn: false`).
+- Tests use `tests/fixtures/fake-cli.mjs` through `<ID>_PLUGIN_BINARY` and must not call a real CLI. Run them with `npm test`; get coverage with `npm run coverage`.
+- State is per plugin: it uses `<ID>_PLUGIN_DATA`, and `CLAUDE_PLUGIN_DATA` only when it names this plugin's own dir. Writes are atomic, and `updateState` takes a cross-process lock.
+- Commit messages: English, semantic (`feat:`, `fix:`, `test:` …).
+
+## Adding a backend
+
+1. Add `core/lib/backends/<id>.mjs` implementing the contract in `common.mjs`: `buildRun`, `createParser`, `getAvailability`, `getAuthStatus`, `resumeCommand`, and the hint fields.
+2. Add `<id>` to `BACKEND_IDS` in `scripts/build.mjs`.
+3. Teach `tests/fixtures/fake-cli.mjs` the CLI's wire format, and add it to `BACKENDS` in `tests/helpers.mjs`.
+4. Optionally add `<id>` to `PI_PACKAGE_IDS` to also ship it as a pi package.
+5. `npm test`.

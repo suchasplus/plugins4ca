@@ -1,0 +1,9 @@
+{
+  "name": "{{ID}}",
+  "version": "{{VERSION}}",
+  "description": "Use {{NAME}} ({{BINARY}} CLI) from Claude Code to review code or delegate tasks.",
+  "author": {
+    "name": "plugin4review"
+  },
+  "license": "Apache-2.0"
+}

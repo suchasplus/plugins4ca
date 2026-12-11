@@ -1,0 +1,39 @@
+{
+  "name": "plugin4review",
+  "owner": {
+    "name": "plugin4review"
+  },
+  "metadata": {
+    "description": "Claude Code plugins that delegate code review and tasks to local agent CLIs (pi, Antigravity, Devin).",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "pi",
+      "description": "Use Pi (pi CLI) from Claude Code to review code or delegate tasks.",
+      "version": "0.1.0",
+      "author": {
+        "name": "plugin4review"
+      },
+      "source": "./plugins/pi"
+    },
+    {
+      "name": "agy",
+      "description": "Use Antigravity (agy CLI) from Claude Code to review code or delegate tasks.",
+      "version": "0.1.0",
+      "author": {
+        "name": "plugin4review"
+      },
+      "source": "./plugins/agy"
+    },
+    {
+      "name": "devin",
+      "description": "Use Devin (devin CLI) from Claude Code to review code or delegate tasks.",
+      "version": "0.1.0",
+      "author": {
+        "name": "plugin4review"
+      },
+      "source": "./plugins/devin"
+    }
+  ]
+}
