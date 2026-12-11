@@ -131,6 +131,12 @@ test("build output is current and every template placeholder is resolved", () =>
       }
     }
     assert.ok(fs.existsSync(path.join(root, "agents", `${id}-rescue.md`)));
+    // Rescue is read-only unless the user typed --write: no prompt may tell the forwarder otherwise.
+    for (const file of [path.join("agents", `${id}-rescue.md`), path.join("skills", `${id}-cli-runtime`, "SKILL.md"), path.join("commands", "rescue.md")]) {
+      const text = fs.readFileSync(path.join(root, file), "utf8");
+      assert.doesNotMatch(text, /Default to (a )?write-capable/i, file);
+      assert.match(text, /literal `--write` flag|never add it yourself/, file);
+    }
     assert.ok(fs.existsSync(path.join(root, "skills", `${id}-cli-runtime`, "SKILL.md")));
     assert.match(fs.readFileSync(path.join(root, "scripts", "lib", "backend.mjs"), "utf8"), new RegExp(`backends/${id}\\.mjs`));
   }

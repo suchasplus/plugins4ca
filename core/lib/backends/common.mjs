@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import process from "node:process";
 
 import { binaryAvailable } from "../process.mjs";
@@ -11,7 +13,7 @@ import { binaryAvailable } from "../process.mjs";
  *   nativeSchema: boolean,               // true when the CLI enforces a JSON schema itself
  *   getAvailability({ cwd, env }) -> { available, detail }
  *   getAuthStatus({ cwd, env }) -> { loggedIn, detail }
- *   buildRun(request) -> { args, stdin, context }
+ *   buildRun(request) -> { args, stdin, context, env? }   // env: extra child variables
  *       request: { prompt, write, ephemeral, model, effort, resumeSessionId,
  *                  schemaPath, cwd, workDir, env }
  *   createParser(context) -> { onLine(line, emit), finish(processResult) -> RunOutcome }
@@ -86,4 +88,125 @@ export function firstLine(text) {
       .map((line) => line.trim())
       .find(Boolean) ?? ""
   );
+}
+
+// Credential and tool-config locations under the home directory. Read-only runs deny reads
+// there, so a prompt-injected reviewer cannot quote secrets back in its answer.
+export const SENSITIVE_HOME_PATHS = [
+  ".ssh",
+  ".aws",
+  ".azure",
+  ".gnupg",
+  ".config",
+  ".local/share",
+  ".netrc",
+  ".git-credentials",
+  ".docker",
+  ".kube",
+  ".npmrc",
+  ".yarnrc",
+  ".pypirc",
+  ".gem/credentials",
+  ".cargo/credentials",
+  ".cargo/credentials.toml",
+  ".m2/settings.xml",
+  ".gradle/gradle.properties",
+  ".terraform.d",
+  ".password-store",
+  ".gemini",
+  ".codex",
+  ".claude",
+  ".pi",
+  ".devin",
+  ".antigravity",
+  ".bash_history",
+  ".zsh_history",
+  ".python_history",
+  ".psql_history",
+  ".mysql_history",
+  "Library/Keychains",
+  "Library/Application Support",
+  "Library/Cookies",
+  "AppData"
+];
+
+/**
+ * Absolute sensitive paths for a read-only run. An entry that contains the repository (a
+ * repo kept under ~/.config, say) is left out, or the reviewer could not read the repo.
+ */
+export function sensitiveReadPaths({ home, repoRoot = null, pathImpl = path } = {}) {
+  if (!home) {
+    return [];
+  }
+  const root = repoRoot ? pathImpl.resolve(repoRoot) : null;
+  return SENSITIVE_HOME_PATHS.map((entry) => pathImpl.join(home, ...entry.split("/"))).filter((candidate) => {
+    if (!root) {
+      return true;
+    }
+    const relative = pathImpl.relative(candidate, root);
+    return relative.startsWith("..") || pathImpl.isAbsolute(relative);
+  });
+}
+
+/**
+ * Deny-only confinement for CLIs whose rules cannot say "only under X" (an allow cannot
+ * beat a broader ask or deny): for every ancestor of the kept paths, list its entries and
+ * return each one that is not on the way to a kept path. Denying those (and everything
+ * under them) leaves the kept trees readable and everything that exists elsewhere denied.
+ */
+export function confineReadPaths(keepPaths, { fsImpl = fs, pathImpl = path, maxEntries = 4000 } = {}) {
+  const keeps = [...new Set(keepPaths.filter(Boolean).map((entry) => pathImpl.resolve(entry)))];
+  if (keeps.length === 0) {
+    return [];
+  }
+  const onPath = new Set();
+  const ancestors = new Set();
+  for (const keep of keeps) {
+    onPath.add(keep);
+    let current = keep;
+    while (pathImpl.dirname(current) !== current) {
+      current = pathImpl.dirname(current);
+      onPath.add(current);
+      ancestors.add(current);
+    }
+  }
+  const denied = [];
+  for (const ancestor of [...ancestors].sort()) {
+    if (keeps.some((keep) => ancestor === keep || isWithin(ancestor, keep, pathImpl))) {
+      continue; // Inside a kept tree: everything below stays readable.
+    }
+    let entries = [];
+    try {
+      entries = fsImpl.readdirSync(ancestor);
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const candidate = pathImpl.join(ancestor, entry);
+      if (onPath.has(candidate)) {
+        continue;
+      }
+      // A symlink (macOS /tmp -> /private/tmp) whose target leads to a kept path: CLIs
+      // canonicalise rule paths, so denying it would deny the repository itself.
+      let real = candidate;
+      try {
+        real = fsImpl.realpathSync(candidate);
+      } catch {
+        real = candidate;
+      }
+      if (real !== candidate && (onPath.has(real) || keeps.some((keep) => isWithin(real, keep, pathImpl)))) {
+        continue;
+      }
+      denied.push(candidate);
+    }
+    if (denied.length > maxEntries) {
+      throw new Error(`Too many paths to confine reads (${denied.length}).`);
+    }
+  }
+  return denied;
+}
+
+function isWithin(target, root, pathImpl) {
+  const relative = pathImpl.relative(root, target);
+  return relative !== "" && !relative.startsWith("..") && !pathImpl.isAbsolute(relative);
 }

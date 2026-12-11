@@ -15,7 +15,10 @@ export async function runBackendTurn(adapter, request, options = {}) {
   const onProgress = options.onProgress ?? null;
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `${adapter.id}-run-`));
   try {
-    const { args, stdin, context } = adapter.buildRun({ ...request, workDir, env });
+    const built = adapter.buildRun({ ...request, workDir, env });
+    const { args, stdin, context } = built;
+    // Adapters may add variables for the child only (pi's read guard roots).
+    const childEnv = built.env ? { ...env, ...built.env } : env;
     const parser = adapter.createParser(context);
     const binary = resolveBinary(adapter, env);
     onProgress?.({ message: `Starting ${adapter.displayName}${request.write ? " (write-capable)" : " (read-only)"}.`, phase: "starting" });
@@ -24,7 +27,7 @@ export async function runBackendTurn(adapter, request, options = {}) {
       command: binary,
       args,
       cwd: request.cwd,
-      env,
+      env: childEnv,
       stdin,
       timeoutMs: resolveRunTimeoutMs(env, options.timeoutMs),
       onLine: (line) => parser.onLine(line, onProgress),

@@ -56,14 +56,27 @@ for (const id of BACKENDS) {
     assert.match(argv, /--model test-model/);
     if (id === "pi") {
       assert.match(argv, /--tools read,grep,find,ls/);
+      assert.match(argv, / -e \S*pi-read-guard\.mjs/);
+      const roots = JSON.parse(call.readRoots);
+      assert.equal(fs.realpathSync(roots[0]), fs.realpathSync(repo));
+      assert.match(roots[1], /\.git$/);
       assert.match(call.input, /other\.balance \+= amount/);
     } else if (id === "agy") {
       assert.match(argv, /--mode plan/);
       assert.match(argv, /--json-schema/);
-      assert.doesNotMatch(argv, /--settings|--disable-slash-commands/);
+      assert.doesNotMatch(argv, /--disable-slash-commands/);
+      const settings = call.files["--settings"];
+      assert.deepEqual(Object.keys(settings.permissions), ["deny"], "read-only settings only ever deny");
+      assert.ok(settings.permissions.deny.includes("command(*)"));
+      assert.ok(settings.permissions.deny.some((rule) => /^read_file\(.*\.ssh\)$/.test(rule)));
       assert.match(JSON.parse(call.input).message.content, /Shell commands and file edits are not available/);
     } else {
       assert.match(argv, /--permission-mode normal/);
+      const config = call.files["--config"];
+      for (const rule of ["exec", "edit", "Write(**)", "Fetch(**)"]) {
+        assert.ok(config.permissions.deny.includes(rule), rule);
+      }
+      assert.ok(config.permissions.deny.some((rule) => /^Read\(.*\.ssh\/\*\*\)$/.test(rule)));
       assert.match(call.input, /You are Devin performing a code review/);
     }
 
@@ -265,3 +278,26 @@ test("companion rejects unknown commands and prints usage", () => {
   assert.match(runCompanion("pi", ["task-worker"], { cwd: repo, env }).stderr, /--job-id/);
   assert.match(runCompanion("pi", ["task-worker", "--job-id", "nope"], { cwd: repo, env }).stderr, /No stored job/);
 });
+
+for (const id of BACKENDS) {
+  test(`${id}: task is read-only by default and tells the backend so`, () => {
+    const repo = makeRepo();
+    const { env, log } = fakeEnv(id, { FAKE_RESPONSES: JSON.stringify(["Diagnosis.", "Patched.", "ALLOW: fine"]) });
+    const readOnly = runCompanion(id, ["task", "fix", "the", "bug"], { cwd: repo, env });
+    assert.equal(readOnly.status, 0, readOnly.stderr);
+    assert.match(readOnly.stdout, /Diagnosis\.\n\n\(Read-only run: .* did not edit files\. Rerun with --write to let it apply changes\.\)\n$/);
+    const [first, second, third] = [0, 1, 2].map((index) => () => readLog(log)[index]);
+    assert.match(first().input, /<run_constraints>(\n|\\n)This is a read-only run\./);
+    assert.match(first().input, /fix the bug/);
+
+    const write = runCompanion(id, ["task", "--write", "fix", "the", "bug"], { cwd: repo, env });
+    assert.equal(write.status, 0, write.stderr);
+    assert.doesNotMatch(write.stdout, /Read-only run/);
+    assert.doesNotMatch(second().input, /run_constraints/);
+
+    // The stop gate (ephemeral) keeps its own prompt and exact output contract.
+    const gate = runCompanion(id, ["task", "--ephemeral", "gate", "check"], { cwd: repo, env });
+    assert.equal(gate.stdout, "ALLOW: fine\n");
+    assert.doesNotMatch(third().input, /run_constraints/);
+  });
+}

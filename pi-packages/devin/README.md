@@ -36,7 +36,7 @@ Both tools tell pi to use them only when you ask, since each run takes minutes a
 
 ## Safety
 
-- Reviews and tasks without `--write` run `devin --permission-mode normal`, which auto-approves only read-only tools. Write tasks run `--permission-mode autonomous --sandbox`, which confines writes to the workspace.
+- Reviews and tasks without `--write` run `devin --permission-mode normal` with a session config that denies shell, edits, web fetches and reads outside the repository (every existing path off the way to it, plus ~/.ssh, ~/.aws, ~/.config, …), so even a repository's own `.devin/config.json` allow-rules cannot widen them. Write tasks run `--permission-mode autonomous --sandbox`, which confines writes to the workspace.
 - Every run uses `--process-model in-process`, so cancelling stops the work instead of leaving it in Devin's shared daemon.
 - `devin --print` refuses to run in a workspace Devin has not trusted. Open the repo in `devin` once and accept the prompt, or opt in for that one repository with `/devin-setup --trust-workspace`, which passes `--respect-workspace-trust false`. That trusts the repository's own Devin configuration.
 

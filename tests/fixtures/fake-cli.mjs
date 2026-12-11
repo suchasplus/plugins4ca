@@ -45,9 +45,27 @@ function flagValue(name) {
   return index === -1 ? null : argv[index + 1];
 }
 
+// Contents of the settings/config files the plugin passes (they live in a temp dir that
+// is deleted after the run), plus the pi read guard's roots.
+function passedFiles() {
+  const files = {};
+  for (const flag of ["--settings", "--config"]) {
+    const index = argv.indexOf(flag);
+    if (index !== -1) {
+      try {
+        files[flag] = JSON.parse(fs.readFileSync(argv[index + 1], "utf8"));
+      } catch {
+        files[flag] = argv[index + 1];
+      }
+    }
+  }
+  return files;
+}
+
 function log(input) {
   if (process.env.FAKE_LOG) {
-    fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify({ kind, argv, input, cwd: process.cwd() })}\n`);
+    const record = { kind, argv, input, cwd: process.cwd(), files: passedFiles(), readRoots: process.env.PI_REVIEW_READ_ROOTS ?? null };
+    fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify(record)}\n`);
   }
 }
 

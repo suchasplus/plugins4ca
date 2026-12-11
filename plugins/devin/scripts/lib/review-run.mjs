@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { runBackendTurn } from "./backend-run.mjs";
-import { collectReviewContext, ensureGitRepository, resolveReviewTarget } from "./git.mjs";
+import { collectReviewContext, ensureGitRepository, resolveReviewTarget, worktreeFingerprint } from "./git.mjs";
 import { interpolateTemplate, loadPromptTemplate } from "./prompts.mjs";
 import { parseStructuredReply, readOutputSchema } from "./structured.mjs";
 
@@ -16,12 +16,22 @@ export function reviewSchemaPath(rootDir) {
   return path.join(rootDir, "schemas", "review-output.schema.json");
 }
 
-/** Appends the run failure to a rendered review whose JSON parsed despite the failure. */
+export const TREE_CHANGED_WARNING =
+  "Warning: the working tree changed while this read-only review ran. Either something else edited files meanwhile, or the reviewer did; check `git status` before trusting either.";
+
+/**
+ * Appends warnings to a rendered review: the run failure when its JSON parsed anyway, and
+ * a working tree that changed during the run.
+ */
 export function withRunWarning(text, result) {
-  if (!result.runError || !result.parsed?.parsed) {
-    return text;
+  const warnings = [];
+  if (result.runError && result.parsed?.parsed) {
+    warnings.push(`Warning: the reviewer did not finish cleanly (${result.runError}). These findings may be incomplete.`);
   }
-  return `${text.trimEnd()}\n\nWarning: the reviewer did not finish cleanly (${result.runError}). These findings may be incomplete.\n`;
+  if (result.treeChanged) {
+    warnings.push(TREE_CHANGED_WARNING);
+  }
+  return warnings.length === 0 ? text : `${text.trimEnd()}\n\n${warnings.join("\n\n")}\n`;
 }
 
 export function reviewNameFor(kind) {
@@ -39,6 +49,7 @@ export async function runTurnWithRecovery(adapter, request, options = {}, runner
   if (
     run.ok ||
     run.cancelled ||
+    run.policyViolation ||
     request.write ||
     denied.length === 0 ||
     run.finalMessage ||
@@ -58,6 +69,26 @@ export async function runTurnWithRecovery(adapter, request, options = {}, runner
   );
   return { ...retry, recovered: true };
 }
+
+/**
+ * Prefixes a read-only task prompt with the run's limits, so the backend proposes changes
+ * instead of attempting edits that its CLI will deny. Write prompts are unchanged.
+ */
+export function buildTaskPrompt(adapter, prompt, { write = false } = {}) {
+  if (write) {
+    return prompt;
+  }
+  const note = [
+    "This is a read-only run. Do not edit, create or delete files, and do not run commands that change state.",
+    "If changes are needed, explain them and include them as a unified diff in your answer; the user can rerun with write access to apply them.",
+    adapter.readOnlyToolNote
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return `<run_constraints>\n${note}\n</run_constraints>\n\n${prompt}`;
+}
+
+export const READ_ONLY_TASK_FOOTER = (name) => `(Read-only run: ${name} did not edit files. Rerun with --write to let it apply changes.)`;
 
 export function buildReviewPrompt({ adapter, rootDir, kind, context, focusText, schemaText }) {
   const template = loadPromptTemplate(rootDir, kind === "adversarial" ? "adversarial-review" : "review");
@@ -83,7 +114,7 @@ export function buildRepairPrompt({ rootDir, parseError, previousAnswer, schemaT
  * Collects the git review context, runs a read-only review turn, validates the JSON reply
  * and asks for at most one reformat. Always read-only, always ephemeral.
  *
- * Returns { target, context, run, parsed, reviewName }, where `context` drops the prompt
+ * Returns { ok, runError, treeChanged, target, context, run, parsed, reviewName }, where `context` drops the prompt
  * body and `parsed` is parseStructuredReply's result.
  */
 export async function runReview({
@@ -117,6 +148,7 @@ export async function runReview({
     });
   }
 
+  const before = worktreeFingerprint(context.repoRoot);
   try {
     const turnRequest = {
       cwd: context.repoRoot,
@@ -159,9 +191,15 @@ export async function runReview({
     // Valid JSON from a run that then failed (timeout, crash, error stop) is not a
     // successful review: the reviewer may not have finished.
     const runError = run.ok ? null : run.error ?? `${adapter.displayName} run failed.`;
+    const after = before === null ? null : worktreeFingerprint(context.repoRoot);
+    const treeChanged = before !== null && after !== null && before !== after;
+    if (treeChanged) {
+      onProgress?.({ message: "The working tree changed during the read-only review.", phase: "finalizing" });
+    }
     return {
       ok: Boolean(parsed.parsed) && !runError,
       runError,
+      treeChanged,
       target,
       reviewName,
       run,

@@ -30,8 +30,8 @@ Requirements: Node.js ≥ 18.18, and the CLI installed and signed in (`pi auth c
 /agy:review --base main --background
 /devin:adversarial-review challenge the retry design
 /pi:review --model anthropic/claude-sonnet-5-5 --effort high
-/agy:rescue investigate the flaky test      # delegated task (write-capable by default)
-/agy:rescue --resume apply the top fix
+/agy:rescue investigate the flaky test      # delegated task, read-only: diagnosis or a proposed patch
+/agy:rescue --write --resume apply the top fix   # --write lets the backend edit files
 /pi:status   /pi:result   /pi:cancel
 /devin:setup --enable-review-gate           # review Claude's edits before every stop
 ```
@@ -43,7 +43,7 @@ Requirements: Node.js ≥ 18.18, and the CLI installed and signed in (`pi auth c
 | | pi | agy | devin |
 | --- | --- | --- | --- |
 | Invocation | `pi --print --mode json`, prompt on stdin | `agy --input-format stream-json --output-format stream-json`, prompt on stdin | `devin --prompt-file … --export … --print` |
-| Read-only (review, stop gate, rescue without `--write`) | `--tools read,grep,find,ls` (no bash/edit/write) plus `--no-extensions --no-mcp --no-skills --no-prompt-templates --no-approve` | `--mode plan` with no permission bypass and no allow-rules: agy's own file view/search tools only; every shell command and edit is denied (agy's prefix allow-rules cannot be made safe: `command(ls)` also allows `ls; anything`) | `--permission-mode normal` (auto-approves read-only tools only) |
+| Read-only (review, stop gate, rescue without `--write`) | `--tools read,grep,find,ls` (no bash/edit/write) plus `--no-extensions --no-mcp --no-skills --no-prompt-templates --no-approve` and `-e pi-read-guard.mjs` (reads confined to the repo) | `--mode plan` plus a deny-only `--settings` file (shell, writes, URLs, MCP, credential paths): agy's own file view/search tools only | `--permission-mode normal` plus `--config` with deny rules for shell, edits, fetches and reads outside the repo (normal mode's own classifier also rejects `;` chains, `$(…)`, `git diff --output`, `sort -o`, `find -fprint`, `rg --pre`) |
 | Write (`rescue --write`) | pi's default tools | `--dangerously-skip-permissions` | `--permission-mode autonomous --sandbox` (writes confined to the workspace) |
 | Review JSON | prompt contract + validation + one reformat retry | native `--json-schema` + validation | prompt contract + validation + one reformat retry |
 | Session / resume | session header id → `--session` | `conversation_id` → `--conversation` | ATIF export `session_id` → `--resume` |
@@ -54,6 +54,10 @@ Large review inputs (over 192 KB) are written to `.git/<id>-review/…` and the 
 
 ### Backend-specific notes
 
+- **Read-only guards (all backends)**: every review fingerprints the working tree before and after the run and warns if it changed. `rescue` is read-only unless you pass `--write`; the rescue agent never adds `--write` by itself, and read-only tasks are told to propose patches as diffs.
+- **Reads stay inside the repository** (so an injected prompt cannot quote `~/.ssh` back): pi read-only runs load `scripts/lib/pi-read-guard.mjs` with `-e`, which blocks `read`/`grep`/`find`/`ls` outside the repo and its git dir. devin read-only runs deny every existing path off the way to the repo (plus credential locations); for a repo inside a huge directory (the macOS temp dir) only the credential locations are denied. agy already refuses reads outside the workspace in headless mode, and the plugin also denies credential paths.
+- **agy**: plan mode alone is not enough. Your global `permissions.allow` rules are inherited and honoured in plan mode (with `command(touch)` allowed, `touch x` ran), and `--settings` merges with them (agy 1.5.28). Read-only runs therefore pass a session `--settings` file with deny rules only (`command(*)`, `unsandboxed(*)`, `write_file(*)`, URLs, MCP, credential paths): deny outranks allow in every scope. The plugin also fails a read-only run closed (result discarded, never resumed) when agy says plan mode is not in effect, when a shell command actually ran, or when more edits completed than agy reported as denied.
+- **devin**: a repository's own `.devin/config.json` outranks your user config, so a reviewed repo could allow `exec` and `Write(**)` (verified: it did). Read-only runs pass `--config` with your user config plus deny rules (`exec`, `edit`, `Write(**)`, `Fetch(**)` and the read confinement above), which no project allow can override.
 - **agy**: headless agy ends the whole turn when a tool is denied. If that happens during a read-only run, the plugin resumes the conversation once and tells the model to finish without that tool. Read-only runs leave slash-command expansion on, because agy ignores `--mode plan` under `--disable-slash-commands`.
 - **devin**: `devin --print` refuses to run in a workspace that devin has not trusted. Either open the repo in `devin` once and accept the trust prompt, or run `/devin:setup --trust-workspace` in that repo. That opt-in is per repository and makes the plugin pass `--respect-workspace-trust false`.
 

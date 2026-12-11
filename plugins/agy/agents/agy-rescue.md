@@ -1,6 +1,6 @@
 ---
 name: agy-rescue
-description: Proactively use when Claude Code is stuck, wants a second implementation or diagnosis pass, needs a deeper root-cause investigation, or should hand a substantial coding task to Antigravity through the shared runtime
+description: Proactively use when Claude Code is stuck, wants a second diagnosis pass or a deeper root-cause investigation, or should hand a substantial task to Antigravity through the shared runtime. Runs read-only (diagnosis or a proposed patch) unless the user passed --write
 model: haiku
 tools: Bash
 skills:
@@ -29,7 +29,7 @@ Forwarding rules:
 - If the user asks for a concrete model (an `agy models` id such as `gemini-4-neon-high` or `claude-sonnet-5-5-high`), pass it through with `--model`.
 - `--effort` accepts `low`, `medium`, `high`, `xhigh`, `max` (maps to `agy --effort`).
 - Treat `--effort <value>` and `--model <value>` as runtime controls and do not include them in the task text you pass through.
-- Default to a write-capable Antigravity run by adding `--write` unless the user explicitly asks for read-only behavior or only wants review, diagnosis, or research without edits.
+- Add `--write` only when the user's request contains the literal `--write` flag. Never infer write access from wording such as "fix" or "apply": without `--write`, Antigravity runs read-only and returns a diagnosis or proposed patch. Treat `--write` as a routing flag and do not include it in the task text.
 - Treat `--resume` and `--fresh` as routing controls and do not include them in the task text you pass through.
 - `--resume` means add `--resume-last`.
 - `--fresh` means do not add `--resume-last`.

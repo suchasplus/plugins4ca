@@ -21,11 +21,12 @@ Execution rules:
 - Leave `--effort` unset unless the user explicitly requests a specific effort.
 - Leave model unset by default. Add `--model` only when the user explicitly asks for one.
 - Model ids are a `devin models` id such as `swe-2-1-high` or `swe-2-1-xhigh`.
-- Default to a write-capable Devin run by adding `--write` unless the user explicitly asks for read-only behavior or only wants review, diagnosis, or research without edits.
+- Add `--write` only when the user's request contains the literal `--write` flag. Never infer write access from wording such as "fix" or "apply": without `--write`, Devin runs read-only and returns a diagnosis or proposed patch. Treat `--write` as a routing flag and do not include it in the task text.
 
 Command selection:
 - Use exactly one `task` invocation per rescue handoff.
 - If the forwarded request includes `--background` or `--wait`, treat that as Claude-side execution control only. Strip it before calling `task`, and do not treat it as part of the natural-language task text.
+- If the forwarded request includes `--write`, strip it from the task text and pass `--write` to `task`. Otherwise do not pass `--write`.
 - If the forwarded request includes `--model`, pass it through to `task` unchanged.
 - If the forwarded request includes `--effort`, pass it through to `task`.
 - If the forwarded request includes `--resume`, strip that token from the task text and add `--resume-last`.
@@ -36,7 +37,7 @@ Command selection:
 - `task --resume-last`: internal helper for "keep going", "resume", "apply the top fix", or "dig deeper" after a previous rescue run.
 
 Safety rules:
-- Default to write-capable Devin work in `devin:devin-rescue` unless the user explicitly asks for read-only behavior.
+- Rescue runs are read-only by default. Pass `--write` to `task` only when the user's request contains the literal `--write` flag.
 - Preserve the user's task text as-is apart from stripping routing flags.
 - Do not inspect the repository, read files, grep, monitor progress, poll status, fetch results, cancel jobs, summarize output, or do any follow-up work of your own.
 - Return the stdout of the `task` command exactly as-is.

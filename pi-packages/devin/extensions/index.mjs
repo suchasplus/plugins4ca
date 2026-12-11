@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import backend from "../lib/backend.mjs";
 import { parseArgs, splitRawArgumentString } from "../lib/args.mjs";
 import { renderReviewResult } from "../lib/render.mjs";
-import { runReview, runTurnWithRecovery, withRunWarning } from "../lib/review-run.mjs";
+import { buildTaskPrompt, READ_ONLY_TASK_FOOTER, runReview, runTurnWithRecovery, withRunWarning } from "../lib/review-run.mjs";
 import { resolveWorkspaceRoot } from "../lib/workspace.mjs";
 
 const PACKAGE_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -159,6 +159,9 @@ export function renderTaskOutcome(adapter, run, meta = {}) {
   }
   if (run.sessionId) {
     lines.push("", `Session: \`${adapter.resumeCommand(run.sessionId)}\``);
+  }
+  if (run.ok && !meta.write) {
+    lines.push("", READ_ONLY_TASK_FOOTER(adapter.displayName));
   }
   return `${lines.join("\n").trimEnd()}\n`;
 }
@@ -351,7 +354,7 @@ export function createExtension({
       adapter,
       {
         cwd: root,
-        prompt: args.prompt || CONTINUE_PROMPT,
+        prompt: buildTaskPrompt(adapter, args.prompt || CONTINUE_PROMPT, { write: Boolean(args.write) }),
         write: Boolean(args.write),
         ephemeral: false,
         model: args.model,

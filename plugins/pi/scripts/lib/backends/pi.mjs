@@ -2,7 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
 
+import { resolveGitDir } from "../git.mjs";
+import { READ_ROOTS_ENV } from "../pi-read-guard.mjs";
 import { runCommand, stripAnsi } from "../process.mjs";
 import { checkBinary, describeTool, emitProgress, firstLine, resolveBinary, shorten } from "./common.mjs";
 
@@ -10,6 +13,23 @@ import { checkBinary, describeTool, emitProgress, firstLine, resolveBinary, shor
 // templates and project-local config are also switched off for read-only runs so a
 // reviewed repository cannot add tools to the reviewer.
 export const READ_ONLY_TOOLS = ["read", "grep", "find", "ls"];
+// Loaded with -e (explicit paths still load under --no-extensions): blocks reads outside
+// the repository and its git dir, so an injected prompt cannot read ~/.ssh and quote it.
+export const READ_GUARD_PATH = fileURLToPath(new URL("../pi-read-guard.mjs", import.meta.url));
+
+export function readOnlyRoots(cwd) {
+  if (!cwd) {
+    return [];
+  }
+  const roots = [path.resolve(cwd)];
+  try {
+    // Large review inputs are spilled into the git dir (outside the tree for worktrees).
+    roots.push(resolveGitDir(cwd));
+  } catch {
+    // Not a git repository: the working directory alone.
+  }
+  return roots;
+}
 export const READ_ONLY_FLAGS = [
   "--no-extensions",
   "--no-mcp",
@@ -105,10 +125,12 @@ const pi = {
     };
   },
 
-  buildRun({ prompt, write = false, ephemeral = false, model = null, effort = null, resumeSessionId = null }) {
+  buildRun({ prompt, write = false, ephemeral = false, model = null, effort = null, resumeSessionId = null, cwd = null }) {
     const args = ["--print", "--mode", "json"];
+    let env = null;
     if (!write) {
-      args.push("--tools", READ_ONLY_TOOLS.join(","), ...READ_ONLY_FLAGS);
+      args.push("--tools", READ_ONLY_TOOLS.join(","), ...READ_ONLY_FLAGS, "-e", READ_GUARD_PATH);
+      env = { [READ_ROOTS_ENV]: JSON.stringify(readOnlyRoots(cwd)) };
     }
     if (model) {
       args.push("--model", String(model));
@@ -123,7 +145,7 @@ const pi = {
     }
     // The prompt goes through stdin ("piped stdin is prepended to the first prompt"),
     // which keeps large review inputs clear of ARG_MAX.
-    return { args, stdin: prompt, context: { write } };
+    return { args, stdin: prompt, env, context: { write } };
   },
 
   createParser(context = {}) {

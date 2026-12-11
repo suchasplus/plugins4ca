@@ -1,9 +1,86 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 
+import { resolveGitDir } from "../git.mjs";
 import { runCommand, stripAnsi } from "../process.mjs";
-import { checkBinary, emitProgress, firstLine, resolveBinary, shorten } from "./common.mjs";
+import { checkBinary, confineReadPaths, emitProgress, firstLine, resolveBinary, sensitiveReadPaths, shorten } from "./common.mjs";
+
+// A repository's own `.devin/config.json` outranks the user config, so a reviewed repo can
+// allow `exec`/`Write(**)`/`Read(**)` and turn a "read-only" normal-mode run into a
+// write-capable one (verified on devin 3000.17). Deny rules win over allow at every
+// level, so read-only runs pass `--config` with these denies merged into the user config.
+export const READ_ONLY_DENY = ["exec", "edit", "Write(**)", "Fetch(**)"];
+
+export function userConfigPath({ env = process.env, platform = process.platform, home = os.homedir() } = {}) {
+  if (platform === "win32") {
+    return path.win32.join(env.APPDATA || path.win32.join(home, "AppData", "Roaming"), "devin", "config.json");
+  }
+  return path.join(env.XDG_CONFIG_HOME || path.join(home, ".config"), "devin", "config.json");
+}
+
+/**
+ * Paths outside the repository to deny reads for. devin cannot express "only under the
+ * repo" (`ask: read` also outranks `allow: Read(<repo>/**)`), so every existing entry off
+ * the path to the repository and its git dir is denied, plus the credential locations.
+ */
+export function readOnlyDeniedPaths({ repoRoot, home, gitDir = null, confine = confineReadPaths } = {}) {
+  const sensitive = sensitiveReadPaths({ home, repoRoot });
+  if (!repoRoot) {
+    return sensitive;
+  }
+  const keeps = [repoRoot, gitDir];
+  for (const entry of [repoRoot, gitDir]) {
+    try {
+      keeps.push(entry ? fs.realpathSync(entry) : null);
+    } catch {
+      // Missing: the literal path is enough.
+    }
+  }
+  let outside = [];
+  try {
+    outside = confine(keeps);
+  } catch {
+    // Too many entries to list: fall back to the credential locations alone.
+  }
+  return [...new Set([...outside, ...sensitive])];
+}
+
+/** The user's devin config (kept for model and login settings) plus read-only deny rules. */
+export function buildReadOnlyConfig({ userConfig = null, home, repoRoot, deniedPaths = null } = {}) {
+  const base = userConfig && typeof userConfig === "object" && !Array.isArray(userConfig) ? userConfig : {};
+  const permissions = base.permissions && typeof base.permissions === "object" ? base.permissions : {};
+  const reads = (deniedPaths ?? sensitiveReadPaths({ home, repoRoot })).flatMap((entry) => readRulesFor(entry));
+  const deny = [...new Set([...(Array.isArray(permissions.deny) ? permissions.deny : []), ...READ_ONLY_DENY, ...reads])];
+  return { ...base, permissions: { ...permissions, deny } };
+}
+
+/**
+ * `Read(<dir>/**)` for a directory and an exact `Read(<file>)` for anything else: a bare
+ * directory rule could also match a sibling that shares its name as a prefix (`repo` vs
+ * `repo2`). A path that does not exist yet gets both forms.
+ */
+export function readRulesFor(entry, { fsImpl = fs } = {}) {
+  let isDirectory = null;
+  try {
+    isDirectory = fsImpl.statSync(entry).isDirectory();
+  } catch {
+    isDirectory = null;
+  }
+  if (isDirectory === true) {
+    return [`Read(${entry}/**)`];
+  }
+  return isDirectory === false ? [`Read(${entry})`] : [`Read(${entry})`, `Read(${entry}/**)`];
+}
+
+function readUserConfig(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+}
 
 const devin = {
   id: "devin",
@@ -18,7 +95,7 @@ const devin = {
   nativeSchema: false,
   supportsWorkspaceTrust: true,
   safetyNotes: [
-    "Reviews and tasks without `--write` run `devin --permission-mode normal`, which auto-approves only read-only tools. Write tasks run `--permission-mode autonomous --sandbox`, which confines writes to the workspace.",
+    "Reviews and tasks without `--write` run `devin --permission-mode normal` with a session config that denies shell, edits, web fetches and reads outside the repository (every existing path off the way to it, plus ~/.ssh, ~/.aws, ~/.config, …), so even a repository's own `.devin/config.json` allow-rules cannot widen them. Write tasks run `--permission-mode autonomous --sandbox`, which confines writes to the workspace.",
     "Every run uses `--process-model in-process`, so cancelling stops the work instead of leaving it in Devin's shared daemon.",
     "`devin --print` refuses to run in a workspace Devin has not trusted. Open the repo in `devin` once and accept the prompt, or opt in for that one repository with `/devin-setup --trust-workspace`, which passes `--respect-workspace-trust false`. That trusts the repository's own Devin configuration."
   ],
@@ -36,7 +113,7 @@ const devin = {
     return { loggedIn: false, detail: shorten(firstLine(text) || `exit ${result.status}`, 200) };
   },
 
-  buildRun({ prompt, write = false, model = null, resumeSessionId = null, workDir, trustWorkspace = false, setupCommand = null }) {
+  buildRun({ prompt, write = false, model = null, resumeSessionId = null, workDir, cwd = null, env = process.env, trustWorkspace = false, setupCommand = null }) {
     if (!workDir) {
       throw new Error("devin runs need a workDir for the prompt and export files.");
     }
@@ -52,6 +129,18 @@ const devin = {
     } else {
       // "normal" auto-approves only read-only tools; never autonomous/dangerous for reviews.
       args.push("--permission-mode", "normal");
+      const home = env?.HOME || env?.USERPROFILE || os.homedir();
+      const configFile = path.join(workDir, "devin-read-only-config.json");
+      let gitDir = null;
+      try {
+        gitDir = cwd ? resolveGitDir(cwd) : null;
+      } catch {
+        gitDir = null;
+      }
+      const deniedPaths = readOnlyDeniedPaths({ repoRoot: cwd, home, gitDir });
+      const config = buildReadOnlyConfig({ userConfig: readUserConfig(userConfigPath({ env, home })), home, repoRoot: cwd, deniedPaths });
+      fs.writeFileSync(configFile, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+      args.push("--config", configFile);
     }
     // Run the agent in this process, not the shared daemon, so cancelling the job
     // actually stops the work.

@@ -1,7 +1,10 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import process from "node:process";
 
 import { runCommand, stripAnsi } from "../process.mjs";
-import { checkBinary, describeTool, emitProgress, firstLine, resolveBinary, shorten } from "./common.mjs";
+import { checkBinary, describeTool, emitProgress, firstLine, resolveBinary, sensitiveReadPaths, shorten } from "./common.mjs";
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
@@ -11,6 +14,28 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 // `command(git diff)` let `git diff --output=<file>` write files. No prefix list is safe,
 // so reviewers use agy's own file viewing/search tools and every command is denied.
 
+// Plan mode still honours allow-rules (agy 1.5.28: with `command(touch)` allowed,
+// `touch x` ran in plan mode, and `read_file(**)` let it read outside the workspace), and
+// `--settings` merges with the user's rules instead of replacing them. Deny beats ask and
+// allow in every scope, so read-only runs add these session-only deny rules.
+export const READ_ONLY_DENY = [
+  "command(*)",
+  "unsandboxed(*)",
+  "write_file(*)",
+  "read_url(*)",
+  "execute_url(*)",
+  "download_url(*)",
+  "mcp(*)"
+];
+
+export function buildReadOnlySettings({ home, repoRoot } = {}) {
+  return {
+    permissions: {
+      deny: [...READ_ONLY_DENY, ...sensitiveReadPaths({ home, repoRoot }).map((entry) => `read_file(${entry})`)]
+    }
+  };
+}
+
 export function buildUserMessage(prompt, { guardSlash = false } = {}) {
   let content = String(prompt);
   if (guardSlash && content.trimStart().startsWith("/")) {
@@ -19,6 +44,34 @@ export function buildUserMessage(prompt, { guardSlash = false } = {}) {
     content = `Request:\n${content}`;
   }
   return `${JSON.stringify({ event: "user", message: { content } })}\n`;
+}
+
+// agy prints this (and then auto-approves edits) when plan mode is switched off by another flag.
+const PLAN_IGNORED_PATTERN = /--mode plan has no effect|plan mode (?:is )?(?:ignored|disabled|unavailable)/i;
+
+/**
+ * Plan mode is the only thing keeping a read-only agy run read-only: global
+ * `permissions.allow` rules are inherited and `--settings` merges rather than replaces
+ * them (verified on agy 1.5.28). Returns a reason when the stream shows that a command
+ * or edit actually ran, so the run fails closed instead of reporting a "read-only" result.
+ */
+export function readOnlyViolation({ toolCalls, denied, stderr }) {
+  const warning = String(stderr ?? "").split(/\r?\n/).find((line) => PLAN_IGNORED_PATTERN.test(line));
+  if (warning) {
+    return `agy reported that plan mode is not in effect (${shorten(stripAnsi(warning), 160)})`;
+  }
+  const executed = [...toolCalls].filter((call) => call.done && !call.failed);
+  const commands = executed.filter((call) => call.kind === "command");
+  if (commands.length > 0) {
+    return `agy executed a shell command in a read-only run: ${shorten(commands[0].label, 120)}`;
+  }
+  // A denied edit is reported as DONE and listed in denied_actions; any edit beyond those ran.
+  const edits = executed.filter((call) => call.kind === "edit");
+  const deniedEdits = (denied ?? []).filter((entry) => entry?.action !== "command").length;
+  if (edits.length > deniedEdits) {
+    return `agy edited ${shorten(edits.map((call) => call.label).join(", "), 160)} in a read-only run`;
+  }
+  return null;
 }
 
 function describeDenied(denied) {
@@ -37,7 +90,7 @@ const agy = {
   modelHint: "an `agy models` id such as `gemini-4-neon-high` or `claude-sonnet-5-5-high`",
   nativeSchema: true,
   readOnlyToolNote:
-    "Use only your file viewing and search tools (read files, list directories, search). Shell commands and file edits are not available in this read-only run: any attempt is denied and aborts the review.",
+    "Use only your file viewing and search tools (read files, list directories, search). Shell commands and file edits are not available in this read-only run: any attempt is denied and aborts the run.",
   recoveryPrompt: (denied) =>
     `The action you attempted (${denied || "a denied tool"}) is not permitted in this read-only run. Do not retry it. Continue using only your file viewing and search tools, then give your final answer in the required format.`,
 
@@ -61,16 +114,26 @@ const agy = {
     return { loggedIn: false, detail: `agy usage failed: ${shorten(detail, 200)}` };
   },
 
-  buildRun({ prompt, write = false, model = null, effort = null, resumeSessionId = null, schemaPath = null }) {
+  buildRun({ prompt, write = false, model = null, effort = null, resumeSessionId = null, schemaPath = null, cwd = null, workDir = null, env = process.env }) {
     const args = ["--input-format", "stream-json", "--output-format", "stream-json"];
     if (write) {
       // Headless agy cannot ask for approval, so write-capable runs must pre-approve tools.
       args.push("--disable-slash-commands", "--dangerously-skip-permissions");
     } else {
-      // Plan mode and no allow-rules: headless agy then denies file edits and every shell
-      // command. Outside plan mode agy auto-approves edits, and `--mode plan` is ignored
-      // when `--disable-slash-commands` is set, so that flag must stay off here.
+      // Plan mode plus session deny rules: headless agy then denies file edits, every shell
+      // command, URLs, MCP and reads of credential paths, whatever the user's allow-rules
+      // say. Outside plan mode agy auto-approves edits, and `--mode plan` is ignored when
+      // `--disable-slash-commands` is set, so that flag must stay off here.
       args.push("--mode", "plan");
+      const settings = buildReadOnlySettings({ home: env?.HOME || env?.USERPROFILE || os.homedir(), repoRoot: cwd });
+      if (workDir) {
+        // A file, not inline JSON: Windows .cmd shims cannot take quotes or braces safely.
+        const settingsFile = path.join(workDir, "agy-read-only-settings.json");
+        fs.writeFileSync(settingsFile, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
+        args.push("--settings", settingsFile);
+      } else {
+        args.push("--settings", JSON.stringify(settings));
+      }
     }
     if (model) {
       args.push("--model", String(model));
@@ -143,13 +206,17 @@ const agy = {
             const params = info.parameters && typeof info.parameters === "object" ? info.parameters : {};
             if (!state.toolCalls.has(key)) {
               const update = describeTool(name, params, { review: !context.write });
-              state.toolCalls.set(key, { name, params, done: false, phase: update.phase });
+              const command = params.CommandLine ?? params.command ?? null;
+              const kind = command || /command|shell|terminal/i.test(name) ? "command" : update.phase === "editing" ? "edit" : "other";
+              const label = String(command ?? params.TargetFile ?? params.Path ?? params.AbsolutePath ?? params.path ?? name);
+              state.toolCalls.set(key, { name, params, done: false, failed: false, phase: update.phase, kind, label });
               emitProgress(emit, update.message, update.phase);
             }
             const call = state.toolCalls.get(key);
             if ((step.state === "DONE" || step.state === "ERROR") && !call.done) {
               call.done = true;
-              if (info.error || step.state === "ERROR") {
+              call.failed = Boolean(info.error || step.state === "ERROR");
+              if (call.failed) {
                 const reason = typeof info.error === "string" ? info.error : info.error?.message ?? info.error?.type ?? "";
                 emitProgress(emit, `Tool ${name} failed${reason ? `: ${shorten(reason, 80)}` : ""}.`);
               } else if (call.phase === "editing") {
@@ -185,7 +252,10 @@ const agy = {
         const denied = Array.isArray(result.denied_actions) ? result.denied_actions : [];
 
         let error = null;
-        if (spawnError) {
+        const violation = context.write ? null : readOnlyViolation({ toolCalls: state.toolCalls.values(), denied, stderr });
+        if (violation) {
+          error = `Read-only guard: ${violation}. The result was discarded; check the working tree for changes.`;
+        } else if (spawnError) {
           error = `Could not start agy: ${spawnError.message}`;
         } else if (timedOut) {
           error = "Antigravity did not finish before the time limit and was stopped.";
@@ -206,11 +276,13 @@ const agy = {
         return {
           ok: !error,
           sessionId: state.conversationId,
-          finalMessage,
-          structured,
+          // A run that broke read-only is not a review: never surface its answer.
+          finalMessage: violation ? "" : finalMessage,
+          structured: violation ? null : structured,
           usage: result.usage ?? null,
           touchedFiles: [...state.touchedFiles],
           deniedActions: denied.map((entry) => entry?.display_name || entry?.action).filter(Boolean),
+          policyViolation: Boolean(violation),
           error
         };
       }

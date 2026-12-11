@@ -1,6 +1,6 @@
 ---
 description: Delegate investigation, an explicit fix request, or follow-up rescue work to the Devin rescue subagent
-argument-hint: "[--background|--wait] [--resume|--fresh] [--model <model>] [what Devin should investigate, solve, or continue]"
+argument-hint: "[--background|--wait] [--write] [--resume|--fresh] [--model <model>] [what Devin should investigate, solve, or continue]"
 allowed-tools: Bash(node:*), AskUserQuestion, Agent
 ---
 
@@ -18,6 +18,7 @@ Execution mode:
 - If neither flag is present, default to foreground.
 - `--background` and `--wait` are execution flags for Claude Code. Do not forward them to `task`, and do not treat them as part of the natural-language task text.
 - `--model` and `--effort` are runtime-selection flags. Preserve them for the forwarded `task` call, but do not treat them as part of the natural-language task text.
+- `--write` lets Devin edit files. Without it the rescue run is read-only (diagnosis, research or a proposed patch). Preserve `--write` for the forwarded `task` call only when the user typed it; never add it yourself.
 - If the request includes `--resume`, do not ask whether to continue. The user already chose.
 - If the request includes `--fresh`, do not ask whether to continue. The user already chose.
 - Otherwise, before starting Devin, check for a resumable rescue thread from this Claude session by running:

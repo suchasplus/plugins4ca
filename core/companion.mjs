@@ -18,6 +18,8 @@ import {
   buildReviewPrompt as sharedBuildReviewPrompt,
   reviewNameFor,
   runReview,
+  buildTaskPrompt,
+  READ_ONLY_TASK_FOOTER,
   runTurnWithRecovery as sharedRunTurnWithRecovery,
   withRunWarning
 } from "./lib/review-run.mjs";
@@ -345,7 +347,10 @@ async function executeTaskRun(request) {
   const run = await runTurnWithRecovery(
     {
       cwd: workspaceRoot,
-      prompt: request.prompt || DEFAULT_CONTINUE_PROMPT,
+      // The stop gate (ephemeral) has its own read-only prompt and output contract.
+      prompt: request.ephemeral
+        ? request.prompt || DEFAULT_CONTINUE_PROMPT
+        : buildTaskPrompt(backend, request.prompt || DEFAULT_CONTINUE_PROMPT, { write: Boolean(request.write) }),
       write: Boolean(request.write),
       ephemeral: Boolean(request.ephemeral),
       model: request.model,
@@ -369,7 +374,10 @@ async function executeTaskRun(request) {
     exitStatus: run.ok ? 0 : 1,
     threadId: run.sessionId,
     payload,
-    rendered: renderTaskResult({ rawOutput: run.ok ? rawOutput : "", failureMessage: run.ok ? "" : failureMessage }, {}),
+    rendered:
+      renderTaskResult({ rawOutput: run.ok ? rawOutput : "", failureMessage: run.ok ? "" : failureMessage }, {}) +
+      // Ephemeral runs (the stop gate) are parsed by a hook: keep their output exact.
+      (run.ok && !request.write && !request.ephemeral ? `\n${READ_ONLY_TASK_FOOTER(NAME)}\n` : ""),
     summary: firstMeaningfulLine(rawOutput, firstMeaningfulLine(failureMessage, `${metadata.title} finished.`)),
     jobTitle: metadata.title,
     jobClass: "task",

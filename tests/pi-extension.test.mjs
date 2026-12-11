@@ -220,6 +220,8 @@ test("devin_task tool is read-only by default and resumes the previous session",
   assert.match(first.content[0].text, /Root cause: transfer order/);
   assert.match(first.content[0].text, /devin --resume devin-session-1/);
   assert.ok(argvOf(log).includes("normal"));
+  assert.match(readLog(log)[0].input, /<run_constraints>\nThis is a read-only run\./);
+  assert.match(first.content[0].text, /Rerun with --write to let it apply changes/);
   assert.ok(updates.length > 0);
   assert.deepEqual(pi.entries.at(-1).data.sessionId, "devin-session-1");
 
@@ -242,6 +244,8 @@ test("devin_task write needs the user's confirmation", async () => {
 
   const result = await tool.execute("c", { prompt: "fix", write: true }, undefined, undefined, fakeCtx(repo));
   assert.match(result.content[0].text, /Task \(write-capable\)/);
+  assert.doesNotMatch(result.content[0].text, /Read-only run/);
+  assert.doesNotMatch(readLog(log)[0].input, /run_constraints/);
   const argv = argvOf(log);
   assert.ok(argv.includes("autonomous") && argv.includes("--sandbox"));
 });

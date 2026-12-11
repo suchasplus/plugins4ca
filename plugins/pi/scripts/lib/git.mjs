@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -294,6 +295,30 @@ function buildCollectionGuidance({ inline, spillFile, contentBytes }) {
     "Read that file with your file-reading tool (in chunks if needed) before finalizing findings, and read the changed source files for surrounding context.",
     "Do not modify that file or any other file."
   ].join("\n");
+}
+
+/**
+ * A cheap fingerprint of the working tree (status, tracked diff, untracked file sizes and
+ * mtimes). Used to notice a "read-only" run that changed files anyway. Returns null when
+ * git cannot report the tree.
+ */
+export function worktreeFingerprint(cwd) {
+  const status = git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+  if (status.status !== 0) {
+    return null;
+  }
+  const hash = crypto.createHash("sha256").update(status.stdout);
+  const diff = git(cwd, ["diff", "HEAD", "--no-ext-diff", "--binary"], { maxBuffer: 256 * 1024 * 1024 });
+  hash.update(diff.status === 0 ? diff.stdout : git(cwd, ["diff", "--no-ext-diff", "--binary"]).stdout);
+  for (const file of splitNul(git(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]).stdout)) {
+    try {
+      const stat = fs.lstatSync(path.join(cwd, file));
+      hash.update(`\0${file}:${stat.size}:${stat.mtimeMs}`);
+    } catch {
+      hash.update(`\0${file}:gone`);
+    }
+  }
+  return hash.digest("hex");
 }
 
 export function resolveGitDir(cwd) {
