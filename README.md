@@ -8,20 +8,32 @@ Claude Code plugins that hand code review and delegated tasks to **local agent C
 | `agy` | Antigravity CLI (`agy`) | `/agy:review`, `/agy:adversarial-review`, `/agy:rescue`, … |
 | `devin` | Devin CLI (`devin`) | `/devin:review`, `/devin:adversarial-review`, `/devin:rescue`, … |
 
-The command set and job model follow [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc). The three plugins share one runtime (`core/`); each backend is a thin adapter (`core/lib/backends/<id>.mjs`).
+## Quick start
 
-The same runtime also ships as a **pi package** for Devin (`pi-packages/devin`, see [below](#pi-package-devin-inside-pi)), so pi can call Devin for reviews too.
-
-## Install
+In Claude Code:
 
 ```bash
-/plugin marketplace add /absolute/path/to/plugin4review   # or the git URL once pushed
+/plugin marketplace add suchasplus/plugins4ca
 /plugin install pi@plugin4review      # any or all of: pi, agy, devin
 /reload-plugins
 /pi:setup                             # checks the CLI, login, and the optional review gate
+/pi:review                            # review your uncommitted changes
 ```
 
-Requirements: Node.js ≥ 18.18, and the CLI installed and signed in (`pi auth check`, `agy usage`, `devin auth status` must succeed).
+Or from a shell:
+
+```bash
+claude plugin marketplace add suchasplus/plugins4ca
+claude plugin install pi@plugin4review
+```
+
+Requirements: Node.js ≥ 18.18, and the backend CLI installed and signed in (`pi auth check`, `agy usage`, `devin auth status` must succeed). The plugins only call the CLI on your machine; they bring no CLI of their own.
+
+Updates: `claude plugin marketplace update plugin4review`, or turn on auto-update for this marketplace in `/plugin`. To try a local checkout instead, add the marketplace by path: `/plugin marketplace add /absolute/path/to/plugin4review`.
+
+The command set and job model follow [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc). The three plugins share one runtime (`core/`); each backend is a thin adapter (`core/lib/backends/<id>.mjs`).
+
+The same runtime also ships as a **pi package** for Devin (`pi-packages/devin`, see [below](#pi-package-devin-inside-pi)), so pi can call Devin for reviews too.
 
 ## Usage
 
