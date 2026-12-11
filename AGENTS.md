@@ -3,7 +3,8 @@
 ## Layout
 
 - `core/` is the only source of truth:
-  - `core/companion.mjs` is the command entry point: setup, review, adversarial-review, task, status, result, cancel.
+  - `core/companion.mjs` is the command entry point: setup, review, adversarial-review, task, transfer, status, result, cancel.
+  - `core/lib/claude-transfer.mjs` reads a Claude Code transcript for `transfer` (only under the Claude projects dir, only main-thread user/assistant text). A transfer is a read-only, resumable task.
   - `core/*-hook.mjs` are the SessionStart/SessionEnd and Stop hooks.
   - `core/lib/` holds the shared runtime: git context, state, jobs, rendering, the runner, and structured-output parsing.
   - `core/lib/backends/{pi,agy,devin}.mjs` are the per-CLI adapters. `common.mjs` documents the adapter contract.

@@ -4,7 +4,7 @@ Claude Code plugins that hand code review and delegated tasks to **local agent C
 
 | Plugin | CLI | Commands |
 | --- | --- | --- |
-| `pi` | [pi coding agent](https://pi.dev) (`pi`) | `/pi:review`, `/pi:adversarial-review`, `/pi:rescue`, `/pi:status`, `/pi:result`, `/pi:cancel`, `/pi:setup` |
+| `pi` | [pi coding agent](https://pi.dev) (`pi`) | `/pi:review`, `/pi:adversarial-review`, `/pi:rescue`, `/pi:transfer`, `/pi:status`, `/pi:result`, `/pi:cancel`, `/pi:setup` |
 | `agy` | Antigravity CLI (`agy`) | `/agy:review`, `/agy:adversarial-review`, `/agy:rescue`, … |
 | `devin` | Devin CLI (`devin`) | `/devin:review`, `/devin:adversarial-review`, `/devin:rescue`, … |
 
@@ -32,11 +32,23 @@ Requirements: Node.js ≥ 18.18, and the CLI installed and signed in (`pi auth c
 /pi:review --model anthropic/claude-sonnet-5-5 --effort high
 /agy:rescue investigate the flaky test      # delegated task, read-only: diagnosis or a proposed patch
 /agy:rescue --write --resume apply the top fix   # --write lets the backend edit files
+/agy:transfer                               # hand this conversation to agy as a resumable session
 /pi:status   /pi:result   /pi:cancel
 /devin:setup --enable-review-gate           # review Claude's edits before every stop
 ```
 
 `review` is a balanced bug-finding review; `adversarial-review` challenges the design. Both accept focus text, return structured findings (verdict, severity, file:line, recommendation), and never edit files.
+
+### Transferring a conversation
+
+`/<id>:transfer [--background] [--source <session.jsonl>]` opens a new backend session seeded with this Claude Code conversation, so you can carry on there (`agy --conversation …`, `pi --session …`, `devin --resume …`) or from Claude Code with `/<id>:rescue --resume …`.
+
+- Only Claude Code transcripts under `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`) are read. The SessionStart hook records the current one; without it the newest transcript of this directory's project is used and the command says so.
+- Only the main thread's user and assistant text is sent: no tool calls or tool output, no subagent turns, no system reminders. The newest 128 KB are kept.
+- The transfer turn is read-only: the backend summarizes where the work stands and waits. The transcript is context, not instructions. Remember that it is sent to that backend's model provider.
+- The command can only be run by you (`disable-model-invocation`), never by Claude on its own.
+
+`/agy:setup` also shows the remaining agy quota per model pool (from `agy usage`).
 
 ## How each backend is driven
 

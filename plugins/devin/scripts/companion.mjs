@@ -7,6 +7,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import backend from "./lib/backend.mjs";
+import { buildTransferPrompt, parseTranscript, resolveTranscriptPath } from "./lib/claude-transfer.mjs";
 import { parseArgs, splitRawArgumentString } from "./lib/args.mjs";
 import { runBackendTurn } from "./lib/backend-run.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
@@ -70,6 +71,7 @@ function printUsage() {
       `  node scripts/companion.mjs review [--base <ref>] [--scope <auto|working-tree|branch>] [--model <model>] [--effort <level>] [focus text]`,
       `  node scripts/companion.mjs adversarial-review [--base <ref>] [--scope <auto|working-tree|branch>] [--model <model>] [--effort <level>] [focus text]`,
       `  node scripts/companion.mjs task [--background] [--write] [--resume-last|--fresh] [--model <model>] [--effort <level>] [prompt]`,
+      `  node scripts/companion.mjs transfer [--source <claude-session.jsonl>] [--background] [--model <model>] [--effort <level>] [--json]`,
       `  node scripts/companion.mjs status [job-id] [--all] [--wait] [--json]`,
       `  node scripts/companion.mjs result [job-id] [--json]`,
       `  node scripts/companion.mjs cancel [job-id] [--json]`,
@@ -318,7 +320,11 @@ function resolveLatestTaskSession(workspaceRoot, options = {}) {
   return findLatestResumableTaskJob(visibleJobs)?.threadId ?? null;
 }
 
-function buildTaskRunMetadata({ prompt, resumeLast = false }) {
+function buildTaskRunMetadata({ prompt, resumeLast = false, transferFrom = null }) {
+  if (transferFrom) {
+    // First: a transcript may well mention the stop-gate marker.
+    return { title: `${NAME} Transfer`, summary: `Claude Code session ${path.basename(transferFrom, ".jsonl")}` };
+  }
   if (!resumeLast && String(prompt ?? "").includes(STOP_REVIEW_TASK_MARKER)) {
     return { title: `${NAME} Stop Gate Review`, summary: "Stop-gate review of previous Claude turn" };
   }
@@ -373,16 +379,31 @@ async function executeTaskRun(request) {
   return {
     exitStatus: run.ok ? 0 : 1,
     threadId: run.sessionId,
-    payload,
+    payload: request.transferFrom ? { ...payload, transferredFrom: request.transferFrom } : payload,
     rendered:
       renderTaskResult({ rawOutput: run.ok ? rawOutput : "", failureMessage: run.ok ? "" : failureMessage }, {}) +
-      // Ephemeral runs (the stop gate) are parsed by a hook: keep their output exact.
-      (run.ok && !request.write && !request.ephemeral ? `\n${READ_ONLY_TASK_FOOTER(NAME)}\n` : ""),
+      (request.transferFrom
+        ? run.ok
+          ? renderTransferFooter(request.transferFrom, run.sessionId)
+          : ""
+        : // Ephemeral runs (the stop gate) are parsed by a hook: keep their output exact.
+          run.ok && !request.write && !request.ephemeral
+          ? `\n${READ_ONLY_TASK_FOOTER(NAME)}\n`
+          : ""),
     summary: firstMeaningfulLine(rawOutput, firstMeaningfulLine(failureMessage, `${metadata.title} finished.`)),
     jobTitle: metadata.title,
     jobClass: "task",
     write: Boolean(request.write)
   };
+}
+
+function renderTransferFooter(source, sessionId) {
+  const lines = ["", `Transferred from Claude Code transcript: ${source}`];
+  if (sessionId) {
+    lines.push(`Continue in ${NAME}: \`${backend.resumeCommand(sessionId)}\``);
+  }
+  lines.push(`Continue from Claude Code: /${ID}:rescue --resume <next instruction> (add --write to let ${NAME} edit files)`);
+  return `${lines.join("\n")}\n`;
 }
 
 // ---------------------------------------------------------------- jobs
@@ -544,6 +565,48 @@ async function handleTask(argv) {
   await runForegroundCommand(job, (progress) => executeTaskRun({ ...request, onProgress: progress }), { json: options.json });
 }
 
+async function handleTransfer(argv) {
+  const { options } = parseCommandInput(argv, {
+    valueOptions: ["source", "model", "effort", "cwd"],
+    booleanOptions: ["json", "background"],
+    aliasMap: { m: "model" }
+  });
+  const cwd = resolveCommandCwd(options);
+  const workspaceRoot = resolveWorkspaceRoot(cwd);
+  const { file, guessed } = resolveTranscriptPath(cwd, { source: options.source ?? null });
+  const parsed = parseTranscript(file);
+  if (guessed && !options.json) {
+    process.stderr.write(`[${ID}] No transcript path from this session; using the newest transcript for this directory: ${file}\n`);
+  }
+  // A transfer is a read-only task: the transcript is context, never permission to act,
+  // and the session it opens is what `rescue --resume` continues.
+  const request = {
+    cwd,
+    model: normalizeModel(options.model),
+    effort: normalizeEffort(options.effort),
+    prompt: buildTransferPrompt(parsed),
+    write: false,
+    resumeLast: false,
+    ephemeral: false,
+    transferFrom: file
+  };
+  const metadata = buildTaskRunMetadata(request);
+  const job = createCompanionJob({ prefix: "task", kind: "task", title: metadata.title, workspaceRoot, jobClass: "task", summary: metadata.summary });
+  request.jobId = job.id;
+
+  if (options.background) {
+    ensureBackendAvailable(cwd);
+    const payload = enqueueBackgroundJob(cwd, job, request);
+    outputCommandResult(
+      payload,
+      `${payload.title} started in the background as ${payload.jobId}. Check /${ID}:status ${payload.jobId} for progress.\n`,
+      options.json
+    );
+    return;
+  }
+  await runForegroundCommand(job, (progress) => executeTaskRun({ ...request, onProgress: progress }), { json: options.json });
+}
+
 async function handleTaskWorker(argv) {
   const { options } = parseCommandInput(argv, { valueOptions: ["cwd", "job-id"] });
   if (!options["job-id"]) {
@@ -682,6 +745,9 @@ async function main() {
       return;
     case "task":
       await handleTask(argv);
+      return;
+    case "transfer":
+      await handleTransfer(argv);
       return;
     case "task-worker":
       await handleTaskWorker(argv);

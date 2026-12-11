@@ -142,7 +142,7 @@ if (kind === "agy") {
       process.stderr.write("not signed in\n");
       process.exit(1);
     }
-    process.stdout.write(JSON.stringify({ status: "SUCCESS", response: "Gemini Models\tWeekly Limit Remaining\t90%\n" }));
+    process.stdout.write(JSON.stringify({ status: "SUCCESS", response: "Gemini Models\tWeekly Limit Remaining\t90%\t2026-12-14T09:26:04Z\nGemini Models\tFive Hour Limit Remaining\t100%\t2026-12-11T15:43:43Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\n" }));
     process.exit(0);
   }
   const raw = await readStdin();

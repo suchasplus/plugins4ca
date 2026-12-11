@@ -18,7 +18,7 @@ export const BACKEND_IDS = ["pi", "agy", "devin"];
 // itself would be pointless.
 export const PI_PACKAGE_IDS = ["devin"];
 // Claude Code job-state and stop-gate files the pi extension does not use.
-const PI_EXCLUDED = new Set(["state.mjs", "tracked-jobs.mjs", "job-control.mjs", "stop-review-gate.md"]);
+const PI_EXCLUDED = new Set(["state.mjs", "tracked-jobs.mjs", "job-control.mjs", "claude-transfer.mjs", "stop-review-gate.md"]);
 
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));

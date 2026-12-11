@@ -52,6 +52,7 @@ export function fakeEnv(id, extra = {}) {
   const base = { ...process.env };
   delete base.CLAUDE_PLUGIN_DATA;
   delete base[`${id.toUpperCase()}_COMPANION_SESSION_ID`];
+  delete base[`${id.toUpperCase()}_PLUGIN_TRANSCRIPT`];
   const env = {
     ...base,
     FAKE_CLI_KIND: id,
@@ -60,6 +61,8 @@ export function fakeEnv(id, extra = {}) {
     [`${id.toUpperCase()}_PLUGIN_BINARY`]: FAKE_CLI,
     [`${id.toUpperCase()}_PLUGIN_DATA`]: dataDir,
     PI_CODING_AGENT_DIR: path.join(dataDir, "pi-agent"),
+    // Transfer tests write their own transcripts; never fall back to the real ~/.claude.
+    CLAUDE_CONFIG_DIR: path.join(dataDir, "claude"),
     ...extra
   };
   fs.mkdirSync(env.PI_CODING_AGENT_DIR, { recursive: true });

@@ -327,7 +327,13 @@ test("agy auth status uses agy usage", () => {
   const { env } = fakeEnv("agy");
   const status = agy.getAuthStatus({ env });
   assert.equal(status.loggedIn, true);
-  assert.match(status.detail, /90%/);
+  assert.equal(status.detail, "signed in");
+  assert.equal(status.quota, "Gemini Models: weekly 90% (resets 2026-12-14T09:26:04Z), 5h 100% | Claude and GPT models: weekly 100%");
+  // Real `agy usage` rows, an unknown row shape and an empty reply.
+  const { summarizeQuota } = agyModule;
+  assert.equal(summarizeQuota("A\tMonthly Limit Remaining\t5%\t\nheader only"), "A: Monthly 5% | header only");
+  assert.equal(summarizeQuota(""), null);
+  assert.equal(summarizeQuota(undefined), null);
   assert.match(agy.getAuthStatus({ env: { ...env, FAKE_MODE: "badauth" } }).detail, /not signed in/);
 });
 

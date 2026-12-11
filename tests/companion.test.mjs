@@ -29,6 +29,11 @@ for (const id of BACKENDS) {
 
     const enabled = runCompanion(id, ["setup", "--enable-review-gate"], { cwd: repo, env });
     assert.match(enabled.stdout, /review gate: enabled/);
+    if (id === "agy") {
+      assert.match(enabled.stdout, /- quota: Gemini Models: weekly 90% \(resets [^)]+\), 5h 100%/);
+    } else {
+      assert.doesNotMatch(enabled.stdout, /- quota:/);
+    }
     assert.match(runCompanion(id, ["setup", "--disable-review-gate"], { cwd: repo, env }).stdout, /review gate: disabled/);
     assert.match(runCompanion(id, ["setup", "--enable-review-gate", "--disable-review-gate"], { cwd: repo, env }).stderr, /Choose either/);
 

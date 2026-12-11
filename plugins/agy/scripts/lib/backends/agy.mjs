@@ -74,6 +74,35 @@ export function readOnlyViolation({ toolCalls, denied, stderr }) {
   return null;
 }
 
+/**
+ * Condenses `agy usage` rows ("<pool>\t<window> Limit Remaining\t<pct>\t<reset>") into
+ * "Gemini Models: weekly 89% (resets 2026-12-14T09:26:04Z), 5h 100%". Unknown row shapes
+ * are kept verbatim, so a format change still shows something.
+ */
+export function summarizeQuota(text) {
+  const rows = String(text ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (rows.length === 0) {
+    return null;
+  }
+  const pools = new Map();
+  const other = [];
+  for (const row of rows) {
+    const [pool, windowName, remaining, reset] = row.split("\t").map((part) => part.trim());
+    if (!pool || !windowName || !remaining) {
+      other.push(row.replace(/\t+/g, " "));
+      continue;
+    }
+    const label = /five hour/i.test(windowName) ? "5h" : /week/i.test(windowName) ? "weekly" : windowName.replace(/\s*limit remaining$/i, "");
+    const items = pools.get(pool) ?? [];
+    items.push(`${label} ${remaining}${reset && !/^100%$/.test(remaining) ? ` (resets ${reset})` : ""}`);
+    pools.set(pool, items);
+  }
+  return [...[...pools].map(([pool, items]) => `${pool}: ${items.join(", ")}`), ...other].join(" | ");
+}
+
 function describeDenied(denied) {
   return [...new Set((denied ?? []).map((entry) => entry?.display_name || entry?.action).filter(Boolean))].join(", ");
 }
@@ -107,8 +136,7 @@ const agy = {
       payload = null;
     }
     if (result.status === 0 && payload?.status === "SUCCESS") {
-      const quota = firstLine(payload.response).replace(/\t/g, " ");
-      return { loggedIn: true, detail: quota ? `signed in (${quota})` : "signed in" };
+      return { loggedIn: true, detail: "signed in", quota: summarizeQuota(payload.response) };
     }
     const detail = firstLine(stripAnsi(result.stderr || payload?.error || result.stdout)) || `exit ${result.status}`;
     return { loggedIn: false, detail: `agy usage failed: ${shorten(detail, 200)}` };

@@ -13,7 +13,7 @@ function runHook(id, script, input, { env, args = [] }) {
 test("SessionStart exports plugin-scoped session id and data dir", () => {
   const { env } = fakeEnv("agy");
   const envFile = path.join(makeTempDir(), "env.sh");
-  const result = runHook("agy", "session-lifecycle-hook.mjs", { session_id: "s'1" }, {
+  const result = runHook("agy", "session-lifecycle-hook.mjs", { session_id: "s'1", transcript_path: "/home/u/.claude/projects/p/s 1.jsonl" }, {
     env: { ...env, CLAUDE_ENV_FILE: envFile, CLAUDE_PLUGIN_DATA: "/data/agy-plugin4review" },
     args: ["SessionStart"]
   });
@@ -21,6 +21,7 @@ test("SessionStart exports plugin-scoped session id and data dir", () => {
   const exported = fs.readFileSync(envFile, "utf8");
   assert.match(exported, /export AGY_COMPANION_SESSION_ID='s'"'"'1'/);
   assert.match(exported, /export AGY_PLUGIN_DATA='\/data\/agy-plugin4review'/);
+  assert.match(exported, /export AGY_PLUGIN_TRANSCRIPT='\/home\/u\/\.claude\/projects\/p\/s 1\.jsonl'/);
   assert.ok(!/CLAUDE_PLUGIN_DATA/.test(exported));
 });
 

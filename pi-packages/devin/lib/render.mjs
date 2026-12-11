@@ -189,6 +189,7 @@ export function renderSetupReport(report) {
     `- node: ${report.node.detail}`,
     `- ${ID}: ${report.backend.detail}`,
     `- auth: ${report.auth.detail}`,
+    ...(report.auth.quota ? [`- quota: ${report.auth.quota}`] : []),
     `- review gate: ${report.reviewGateEnabled ? "enabled" : "disabled"}`,
     ...(report.workspaceTrusted === undefined ? [] : [`- workspace trusted for plugin runs: ${report.workspaceTrusted ? "yes" : "no"}`]),
     ""

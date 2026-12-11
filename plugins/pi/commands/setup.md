@@ -11,7 +11,7 @@ node "${CLAUDE_PLUGIN_ROOT}/scripts/companion.mjs" setup --json $ARGUMENTS
 ```
 
 Output rules:
-- Present the setup result to the user as a short checklist: node, pi CLI, authentication, review gate.
+- Present the setup result to the user as a short checklist: node, pi CLI, authentication, quota (when reported), review gate.
 - If the pi CLI is missing, show the install guidance from `nextSteps`. Do not install anything yourself.
 - If Pi is installed but not authenticated, preserve the login guidance from `nextSteps` (for example: Run `!pi auth login <provider>` or configure a provider API key, then set a default model with `pi` (/model).).
 - Do not attempt alternate authentication flows.

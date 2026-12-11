@@ -5,6 +5,7 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
+import { TRANSCRIPT_PATH_ENV } from "./lib/claude-transfer.mjs";
 import { terminateProcessTree } from "./lib/process.mjs";
 import { loadState, OWN_PLUGIN_DATA_ENV, resolveStateFile, saveState, withStateLock } from "./lib/state.mjs";
 import { SESSION_ID_ENV } from "./lib/tracked-jobs.mjs";
@@ -66,6 +67,9 @@ function main() {
   const eventName = process.argv[2] ?? input.hook_event_name ?? "";
   if (eventName === "SessionStart") {
     appendEnvVar(SESSION_ID_ENV, input.session_id);
+    // For `/<id>:transfer`. SessionStart also fires after /clear and on resume, so this
+    // follows the conversation the user is in.
+    appendEnvVar(TRANSCRIPT_PATH_ENV, input.transcript_path);
     // Inside its own hook CLAUDE_PLUGIN_DATA is this plugin's dir; re-export it under a
     // plugin-specific name so exports from other plugins cannot redirect our state.
     appendEnvVar(OWN_PLUGIN_DATA_ENV, process.env.CLAUDE_PLUGIN_DATA);
