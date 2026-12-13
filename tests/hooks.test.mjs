@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { fakeEnv, makeRepo, makeTempDir, pluginLib, REPO_ROOT, pluginScript, runCompanion, runCompanionJson } from "./helpers.mjs";
+import { fakeEnv, git, makeRepo, makeTempDir, pluginLib, REPO_ROOT, pluginScript, runCompanion, runCompanionJson } from "./helpers.mjs";
 
 function runHook(id, script, input, { env, args = [] }) {
   return spawnSync(process.execPath, [pluginScript(id, script), ...args], { env, input: JSON.stringify(input), encoding: "utf8", timeout: 60000 });
@@ -227,6 +227,36 @@ test("a shell-only turn still gives the reviewer the diff and new file bodies", 
   // Files already shown as direct edits are not repeated.
   const both = buildTurnEvidence(repo, { files: [path.join(repo, "bank.py")], usedShell: true });
   assert.equal(both.match(/other\.balance \+= amount/g).length, 1);
+});
+
+test("staged renames do not break the partly staged section of the evidence", async () => {
+  const repo = makeRepo({ dirty: false });
+  fs.mkdirSync(path.join(repo, "src"));
+  const body = Array.from({ length: 20 }, (_, index) => `LINE_${index} = ${index}\n`).join("");
+  fs.writeFileSync(path.join(repo, "src", "old.py"), body);
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "src"]);
+  // A staged rename whose original path is "src/…": misparsed, it became the pathspec
+  // "/old.py", git failed, and the whole section read "(none)".
+  git(repo, ["mv", "src/old.py", "src/new.py"]);
+  fs.writeFileSync(path.join(repo, "src", "new.py"), `${body}RENAMED_STAGED = 1\n`);
+  git(repo, ["add", "src/new.py"]);
+  fs.appendFileSync(path.join(repo, "src", "new.py"), "RENAMED_WORKTREE = 1\n");
+  fs.writeFileSync(path.join(repo, "bank.py"), "class Account:\n    INDEX_ONLY = 1\n");
+  git(repo, ["add", "bank.py"]);
+  fs.writeFileSync(path.join(repo, "bank.py"), "class Account:\n    WORKTREE = 1\n");
+  const { buildTurnEvidence, partlyStagedPaths } = await import(pluginLib("pi", "turn-evidence.mjs"));
+  assert.deepEqual(partlyStagedPaths("RM src/new.py\0src/old.py\0MM bank.py\0R  a.py\0b.py\0M  c.py\0"), [
+    "src/new.py",
+    "src/old.py",
+    "bank.py"
+  ]);
+  assert.deepEqual(partlyStagedPaths(null), []);
+  const evidence = buildTurnEvidence(repo, { files: [], usedShell: true });
+  const section = evidence.split("## Staged changes of partly staged files (index against HEAD)")[1] ?? "";
+  assert.match(section, /\+    INDEX_ONLY = 1/, "the staged content of a partly staged file is shown");
+  assert.match(section, /rename from src\/old\.py[\s\S]*\+RENAMED_STAGED = 1/, "a staged rename is paired with its original path");
+  assert.doesNotMatch(section, /RENAMED_WORKTREE/, "only the index side is in this section");
 });
 
 test("commits made during the turn are recovered from the reflog as evidence", async () => {

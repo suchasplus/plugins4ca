@@ -157,6 +157,28 @@ function diffAgainstHead(repoRoot, paths = []) {
   );
 }
 
+/**
+ * Paths whose index differs from both HEAD and the worktree, from `git status --porcelain=v1 -z`.
+ * A rename or copy entry ("R" or "C") is followed by a separate NUL-terminated entry holding
+ * the original path; both paths are returned so `git diff --cached` can pair the rename.
+ */
+export function partlyStagedPaths(porcelain) {
+  const entries = splitNul(porcelain);
+  const paths = [];
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    const renamed = entry[0] === "R" || entry[0] === "C";
+    const original = renamed ? entries[(index += 1)] : null;
+    if (entry.length > 3 && entry[0] !== " " && entry[1] !== " ") {
+      paths.push(entry.slice(3));
+      if (original) {
+        paths.push(original);
+      }
+    }
+  }
+  return paths;
+}
+
 /** Renders the evidence block for the stop-gate prompt. */
 export function buildTurnEvidence(repoRoot, activity, { maxBytes = DEFAULT_EVIDENCE_MAX_BYTES } = {}) {
   const sections = [];
@@ -239,9 +261,7 @@ export function buildTurnEvidence(repoRoot, activity, { maxBytes = DEFAULT_EVIDE
     // A diff against HEAD shows the worktree only. Where the index differs from both HEAD
     // and the worktree (status "MM", "AM"), show the staged version too: a reviewer
     // without git could not see it otherwise.
-    const partlyStaged = splitNul(git(repoRoot, ["status", "--porcelain=v1", "-z", "--untracked-files=no"]) ?? "")
-      .filter((entry) => entry.length > 3 && entry[0] !== " " && entry[1] !== " " && entry[0] !== "R" && entry[0] !== "C")
-      .map((entry) => entry.slice(3));
+    const partlyStaged = partlyStagedPaths(git(repoRoot, ["status", "--porcelain=v1", "-z", "--untracked-files=no"]));
     if (partlyStaged.length > 0) {
       sections.push(
         "## Staged changes of partly staged files (index against HEAD)",
