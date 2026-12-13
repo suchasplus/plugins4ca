@@ -6,6 +6,8 @@ import test from "node:test";
 
 import { fakeEnv, git, makeRepo, makeTempDir, pluginLib, REPO_ROOT, pluginScript, runCompanion, runCompanionJson } from "./helpers.mjs";
 
+const NAME_PI = "Pi";
+
 function runHook(id, script, input, { env, args = [] }) {
   return spawnSync(process.execPath, [pluginScript(id, script), ...args], { env, input: JSON.stringify(input), encoding: "utf8", timeout: 60000 });
 }
@@ -89,6 +91,106 @@ test("parseStopReviewOutput handles every answer shape", async () => {
   assert.match(parseStopReviewOutput("maybe").reason, /unexpected answer/);
   assert.match(buildStopReviewPrompt({}), /stop-gate review/);
   assert.ok(!buildStopReviewPrompt({}).includes("Previous Claude response"));
+});
+
+test("interpretStopReviewResult maps every companion outcome to a verdict", async () => {
+  const { interpretStopReviewResult } = await import(pluginScript("pi", "stop-review-gate-hook.mjs"));
+  const ok = (rawOutput) => ({ status: 0, stdout: JSON.stringify({ status: 0, rawOutput }), stderr: "" });
+  assert.equal(interpretStopReviewResult(ok("ALLOW: fine")).ok, true);
+  const blocked = interpretStopReviewResult(ok("BLOCK: overdraft"));
+  assert.equal(blocked.finding, true);
+  assert.match(blocked.reason, /overdraft/);
+
+  const timedOut = interpretStopReviewResult({ error: { code: "ETIMEDOUT" }, status: null, stdout: "", stderr: "" });
+  assert.equal(timedOut.ok, false);
+  assert.equal(timedOut.finding, undefined, "a timeout is a failure, not a finding");
+  assert.match(timedOut.reason, /timed out after 15 minutes\. Run \/cc-pi:review --wait/);
+
+  assert.match(interpretStopReviewResult({ status: 0, stdout: "not json", stderr: "" }).reason, /returned invalid JSON/);
+  assert.match(interpretStopReviewResult({ status: 0, stdout: "", stderr: "" }).reason, /returned invalid JSON/);
+
+  // The payload's own error wins over stderr, and only its first line is kept.
+  const payloadError = interpretStopReviewResult({
+    status: 0,
+    stdout: JSON.stringify({ status: 1, error: "quota exhausted\nstack…", rawOutput: "ALLOW: printed before failing" }),
+    stderr: "ignored"
+  });
+  assert.equal(payloadError.ok, false);
+  assert.match(payloadError.reason, /review failed: quota exhausted Run \/cc-pi:review/);
+  assert.doesNotMatch(payloadError.reason, /stack|ignored/);
+
+  assert.match(interpretStopReviewResult({ status: 2, stdout: "garbage", stderr: "\n  boom\nmore" }).reason, /review failed: boom Run/);
+  assert.match(interpretStopReviewResult({ status: 2, stdout: "", stderr: "" }).reason, /review failed\. Run \/cc-pi:review/);
+  assert.match(interpretStopReviewResult({ status: 1, stdout: undefined, stderr: undefined }).reason, /review failed\. Run/);
+});
+
+test("stop gate reports a running job of this session in notes and block reasons", async () => {
+  const repo = makeRepo();
+  const { env } = fakeEnv("pi", { FAKE_MODE: "sleep", PI_COMPANION_SESSION_ID: "sess-run" });
+  const launched = runCompanionJson("pi", ["task", "--background", "sleepy"], { cwd: repo, env });
+  const jobId = launched.json.jobId;
+  const { waitFor } = await import("./helpers.mjs");
+  await waitFor(() => runCompanionJson("pi", ["status", jobId], { cwd: repo, env }).json?.job?.status === "running");
+  const hookEnv = { ...env, FAKE_MODE: "", FAKE_RESPONSES: JSON.stringify(["BLOCK: still wrong"]) };
+  delete hookEnv.PI_COMPANION_SESSION_ID;
+  try {
+    // Gate off: only a note on stderr.
+    const off = runHook("pi", "stop-review-gate-hook.mjs", { cwd: repo, session_id: "sess-run" }, { env: hookEnv });
+    assert.equal(off.status, 0, off.stderr);
+    assert.equal(off.stdout, "");
+    assert.match(off.stderr, new RegExp(`job ${jobId} is still running\\. Check /cc-pi:status and use /cc-pi:cancel ${jobId}`));
+
+    // Another session's job is not this session's business.
+    const other = runHook("pi", "stop-review-gate-hook.mjs", { cwd: repo, session_id: "someone-else" }, { env: hookEnv });
+    assert.doesNotMatch(other.stderr, /still running/);
+
+    runCompanion("pi", ["setup", "--enable-review-gate"], { cwd: repo, env: hookEnv });
+    // Gate on but the CLI is missing: setup hint plus the running note.
+    const missing = runHook("pi", "stop-review-gate-hook.mjs", { cwd: repo, session_id: "sess-run" }, { env: { ...hookEnv, PI_PLUGIN_BINARY: "/nonexistent/pi" } });
+    assert.equal(missing.stdout, "");
+    assert.match(missing.stderr, /not set up for the review gate[\s\S]*still running/);
+
+    // A no-change turn skips the review but still notes the job.
+    const quiet = writeTranscript([userPrompt("status?"), toolUse("Read", { file_path: "bank.py" })]);
+    const skipped = runHook("pi", "stop-review-gate-hook.mjs", { cwd: repo, session_id: "sess-run", transcript_path: quiet }, { env: hookEnv });
+    assert.equal(skipped.stdout, "");
+    assert.match(skipped.stderr, /still running/);
+
+    // A block reason leads with the running job.
+    const blocked = runHook("pi", "stop-review-gate-hook.mjs", { cwd: repo, session_id: "sess-run" }, { env: hookEnv });
+    const decision = JSON.parse(blocked.stdout);
+    assert.equal(decision.decision, "block");
+    assert.match(decision.reason, new RegExp(`^${NAME_PI} job ${jobId} is still running[\\s\\S]*still wrong`));
+
+    // An ALLOW lets Claude stop with the note.
+    const allowed = runHook("pi", "stop-review-gate-hook.mjs", { cwd: repo, session_id: "sess-run" }, {
+      env: { ...hookEnv, FAKE_RESPONSES: JSON.stringify(["ALLOW: fine"]), FAKE_COUNTER: path.join(makeTempDir(), "c") }
+    });
+    assert.equal(allowed.stdout, "");
+    assert.match(allowed.stderr, /still running/);
+  } finally {
+    runCompanionJson("pi", ["cancel", jobId], { cwd: repo, env });
+  }
+});
+
+test("stop gate reads cwd from CLAUDE_PROJECT_DIR, accepts empty input, and fails cleanly on bad input", () => {
+  const repo = makeRepo();
+  const { env, log } = fakeEnv("pi", { FAKE_RESPONSES: JSON.stringify(["BLOCK: from project dir"]) });
+  runCompanion("pi", ["setup", "--enable-review-gate"], { cwd: repo, env });
+  const fromEnv = spawnSync(process.execPath, [pluginScript("pi", "stop-review-gate-hook.mjs")], {
+    env: { ...env, CLAUDE_PROJECT_DIR: repo },
+    input: "",
+    encoding: "utf8",
+    timeout: 60000
+  });
+  assert.equal(fromEnv.status, 0, fromEnv.stderr);
+  assert.match(JSON.parse(fromEnv.stdout).reason, /from project dir/);
+  assert.match(fs.readFileSync(log, "utf8"), /other\.balance \+= amount/, "the review ran in the project dir");
+
+  const bad = spawnSync(process.execPath, [pluginScript("pi", "stop-review-gate-hook.mjs")], { env, input: "{not json", encoding: "utf8", timeout: 60000 });
+  assert.equal(bad.status, 1);
+  assert.equal(bad.stdout, "");
+  assert.match(bad.stderr, /JSON/);
 });
 
 test("render helpers produce status, results and cancel reports", async () => {

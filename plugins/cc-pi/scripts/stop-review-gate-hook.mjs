@@ -61,6 +61,11 @@ function runStopReview(cwd, input = {}, evidence = "") {
     [path.join(SCRIPT_DIR, "companion.mjs"), "task", "--json", "--ephemeral", "--prompt-file", "-"],
     { cwd, env: childEnv, encoding: "utf8", timeout: STOP_REVIEW_TIMEOUT_MS, input: buildStopReviewPrompt(input, evidence) }
   );
+  return interpretStopReviewResult(result);
+}
+
+/** Turns the companion's spawnSync result ({ error, status, stdout, stderr }) into the gate's verdict. */
+export function interpretStopReviewResult(result) {
   const manual = MANUAL_HINT;
   if (result.error?.code === "ETIMEDOUT") {
     return { ok: false, reason: `The stop-time ${NAME} review timed out after 15 minutes. ${manual}` };
