@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 
 import backend from "./lib/backend.mjs";
 import { ccPluginName } from "./lib/backends/common.mjs";
-import { buildTransferPrompt, parseTranscript, resolveTranscriptPath } from "./lib/claude-transfer.mjs";
 import { parseArgs, splitRawArgumentString } from "./lib/args.mjs";
 import { runBackendTurn } from "./lib/backend-run.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
@@ -63,9 +62,18 @@ const DEFAULT_CONTINUE_PROMPT =
   "Continue from the current thread state. Pick the next highest-value step and follow through until the task is resolved.";
 const ID = backend.id;
 const NAME = backend.displayName;
-const PLUGIN = ccPluginName(ID);
+const COMMAND = backend.commandPrefix ?? `/${ccPluginName(ID)}:`;
 
 function printUsage() {
+  if (backend.reviewOnly) {
+    console.log([
+      "Usage: node scripts/companion.mjs <command> [options]",
+      "  setup [--enable-review-gate|--disable-review-gate] [--trust-workspace|--untrust-workspace]",
+      "  review | adversarial-review [--base <ref> | --scope auto|working-tree|branch] [--model <id>] [--background|--wait] [-- focus]",
+      "  status [job-id] [--wait] | result [job-id] | cancel [job-id]"
+    ].join("\n"));
+    return;
+  }
   console.log(
     [
       "Usage:",
@@ -157,7 +165,7 @@ function firstMeaningfulLine(text, fallback) {
 function ensureBackendAvailable(cwd) {
   const availability = backend.getAvailability({ cwd, env: process.env });
   if (!availability.available) {
-    throw new Error(`${NAME} CLI is not available (${availability.detail}). ${backend.installHint} Then rerun /${PLUGIN}:setup.`);
+    throw new Error(`${NAME} CLI is not available (${availability.detail}). ${backend.installHint} Then rerun ${COMMAND}setup.`);
   }
 }
 
@@ -179,7 +187,9 @@ function buildSetupReport(cwd, actionsTaken = []) {
     nextSteps.push(backend.loginHint);
   }
   if (!config.stopReviewGate) {
-    nextSteps.push(`Optional: run \`/${PLUGIN}:setup --enable-review-gate\` to require a fresh review before stop.`);
+    nextSteps.push(backend.reviewOnly
+      ? `Optional: trust both plugin hooks in /hooks and run \`${COMMAND}setup --enable-review-gate\` to review changed turns.`
+      : `Optional: run \`${COMMAND}setup --enable-review-gate\` to require a fresh review before stop.`);
   }
 
   return {
@@ -201,6 +211,9 @@ function handleSetup(argv) {
   });
   if ((options["trust-workspace"] || options["untrust-workspace"]) && !backend.supportsWorkspaceTrust) {
     throw new Error(`${NAME} has no workspace trust setting.`);
+  }
+  if (options["trust-workspace"] && options["untrust-workspace"]) {
+    throw new Error("Choose either --trust-workspace or --untrust-workspace.");
   }
   if (options["enable-review-gate"] && options["disable-review-gate"]) {
     throw new Error("Choose either --enable-review-gate or --disable-review-gate.");
@@ -317,7 +330,7 @@ function resolveLatestTaskSession(workspaceRoot, options = {}) {
   const visibleJobs = filterJobsForCurrentClaudeSession(jobs);
   const activeTask = visibleJobs.find((job) => job.jobClass === "task" && (job.status === "queued" || job.status === "running"));
   if (activeTask) {
-    throw new Error(`Task ${activeTask.id} is still running. Use /${PLUGIN}:status before continuing it.`);
+    throw new Error(`Task ${activeTask.id} is still running. Use ${COMMAND}status before continuing it.`);
   }
   return findLatestResumableTaskJob(visibleJobs)?.threadId ?? null;
 }
@@ -404,7 +417,7 @@ function renderTransferFooter(source, sessionId) {
   if (sessionId) {
     lines.push(`Continue in ${NAME}: \`${backend.resumeCommand(sessionId)}\``);
   }
-  lines.push(`Continue from Claude Code: /${PLUGIN}:rescue --resume <next instruction> (add --write to let ${NAME} edit files)`);
+  lines.push(`Continue from Claude Code: ${COMMAND}rescue --resume <next instruction> (add --write to let ${NAME} edit files)`);
   return `${lines.join("\n")}\n`;
 }
 
@@ -490,7 +503,7 @@ function enqueueBackgroundJob(cwd, job, request) {
 async function handleReview(argv, kind) {
   const { options, positionals } = parseCommandInput(argv, {
     valueOptions: ["base", "scope", "model", "effort", "cwd"],
-    booleanOptions: ["json", "background", "wait"],
+    booleanOptions: ["json", "background", "wait", "write"],
     aliasMap: { m: "model" }
   });
 
@@ -499,6 +512,12 @@ async function handleReview(argv, kind) {
   const focusText = positionals.join(" ").trim();
   const model = normalizeModel(options.model);
   const effort = normalizeEffort(options.effort);
+  if (options.write) {
+    throw new Error("Reviews are read-only. Remove --write.");
+  }
+  if (backend.reviewOnly && options.background && options.wait) {
+    throw new Error("Choose either --wait or --background.");
+  }
   const target = resolveReviewTarget(cwd, { base: options.base, scope: options.scope });
   const reviewName = reviewNameFor(kind);
   const job = createCompanionJob({
@@ -510,12 +529,15 @@ async function handleReview(argv, kind) {
     summary: `${reviewName} ${target.label}`
   });
 
-  await runForegroundCommand(
-    job,
-    (progress) =>
-      executeReviewRun({ cwd, base: options.base, scope: options.scope, model, effort, focusText, kind, onProgress: progress }),
-    { json: options.json }
-  );
+  const request = { cwd, base: options.base, scope: options.scope, model, effort, focusText, kind };
+  // Claude Code detaches its own shell. Codex needs a tracked worker.
+  if (backend.reviewOnly && options.background) {
+    ensureBackendAvailable(cwd);
+    const payload = enqueueBackgroundJob(cwd, job, request);
+    outputCommandResult(payload, `${payload.title} queued. Check ${COMMAND}status ${job.id} for progress.\n`, options.json);
+    return;
+  }
+  await runForegroundCommand(job, (progress) => executeReviewRun({ ...request, onProgress: progress }), { json: options.json });
 }
 
 function readTaskPrompt(cwd, options, positionals) {
@@ -558,7 +580,7 @@ async function handleTask(argv) {
     const payload = enqueueBackgroundJob(cwd, job, request);
     outputCommandResult(
       payload,
-      `${payload.title} started in the background as ${payload.jobId}. Check /${PLUGIN}:status ${payload.jobId} for progress.\n`,
+      `${payload.title} started in the background as ${payload.jobId}. Check ${COMMAND}status ${payload.jobId} for progress.\n`,
       options.json
     );
     return;
@@ -568,6 +590,7 @@ async function handleTask(argv) {
 }
 
 async function handleTransfer(argv) {
+  const { buildTransferPrompt, parseTranscript, resolveTranscriptPath } = await import("./lib/claude-transfer.mjs");
   const { options } = parseCommandInput(argv, {
     valueOptions: ["source", "model", "effort", "cwd"],
     booleanOptions: ["json", "background"],
@@ -601,7 +624,7 @@ async function handleTransfer(argv) {
     const payload = enqueueBackgroundJob(cwd, job, request);
     outputCommandResult(
       payload,
-      `${payload.title} started in the background as ${payload.jobId}. Check /${PLUGIN}:status ${payload.jobId} for progress.\n`,
+      `${payload.title} started in the background as ${payload.jobId}. Check ${COMMAND}status ${payload.jobId} for progress.\n`,
       options.json
     );
     return;
@@ -620,6 +643,9 @@ async function handleTaskWorker(argv) {
   if (!storedJob) {
     throw new Error(`No stored job found for ${options["job-id"]}.`);
   }
+  if (backend.reviewOnly && (storedJob.jobClass !== "review" || storedJob.status !== "queued")) {
+    return;
+  }
   if (storedJob.status === "cancelled") {
     return;
   }
@@ -629,7 +655,8 @@ async function handleTaskWorker(argv) {
   }
 
   const { logFile, progress } = createTrackedProgress({ ...storedJob, workspaceRoot }, { logFile: storedJob.logFile ?? null });
-  await runTrackedJob({ ...storedJob, workspaceRoot, logFile }, () => executeTaskRun({ ...request, onProgress: progress }), { logFile });
+  const execute = storedJob.jobClass === "review" ? executeReviewRun : executeTaskRun;
+  await runTrackedJob({ ...storedJob, workspaceRoot, logFile }, () => execute({ ...request, onProgress: progress }), { logFile });
 }
 
 async function waitForSingleJobSnapshot(cwd, reference, options = {}) {
@@ -730,6 +757,10 @@ function handleCancel(argv) {
 
 async function main() {
   const [subcommand, ...argv] = process.argv.slice(2);
+  const reviewCommands = [undefined, "help", "--help", "setup", "review", "adversarial-review", "task-worker", "status", "result", "cancel"];
+  if (backend.reviewOnly && !reviewCommands.includes(subcommand)) {
+    throw new Error(`Unsupported review command: ${subcommand}`);
+  }
   switch (subcommand) {
     case undefined:
     case "help":

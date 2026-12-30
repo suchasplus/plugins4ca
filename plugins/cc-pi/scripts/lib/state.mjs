@@ -34,6 +34,9 @@ function defaultState() {
 
 /** Returns this plugin's data dir, ignoring a CLAUDE_PLUGIN_DATA that belongs to another plugin. */
 export function resolvePluginDataDir(env = process.env) {
+  if (backend.dataDir) {
+    return backend.dataDir(env);
+  }
   const own = env[OWN_PLUGIN_DATA_ENV];
   if (own && own.trim()) {
     return own.trim();
