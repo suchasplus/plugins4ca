@@ -1,16 +1,20 @@
 # plugin4review
 
-Use a second coding agent for review from [Codex](#codex-with-devin), [Claude Code](#quick-start) or [pi](#pi-packages-agy-and-devin-inside-pi). The plugins share a Node.js runtime and call local agent CLIs.
+**English** · [中文](README.zh.md)
 
-| Claude Code plugin | CLI | Commands |
+Let one coding agent implement a change and another review it. The plugins call locally installed CLIs and share a Node.js runtime.
+
+| Where you work | Reviewer | Install |
 | --- | --- | --- |
-| `cc-pi` | [pi coding agent](https://pi.dev) (`pi`) | `/cc-pi:review`, `/cc-pi:adversarial-review`, `/cc-pi:rescue`, `/cc-pi:transfer`, `/cc-pi:status`, `/cc-pi:result`, `/cc-pi:cancel`, `/cc-pi:setup` |
-| `cc-agy` | Antigravity CLI (`agy`) | `/cc-agy:review`, `/cc-agy:adversarial-review`, `/cc-agy:rescue`, … |
-| `cc-devin` | Devin CLI (`devin`) | `/cc-devin:review`, `/cc-devin:adversarial-review`, `/cc-devin:rescue`, … |
+| [Codex](#codex-with-devin) | Devin CLI | `codex-devin` |
+| [Claude Code](#quick-start) | pi, Antigravity (agy) or Devin | `cc-pi`, `cc-agy` or `cc-devin` |
+| [pi](#pi-packages-agy-and-devin-inside-pi) | Antigravity (agy) or Devin | `pi-agy` or `pi-devin` |
 
 ## Quick start
 
-In Claude Code:
+### Claude Code
+
+Install a reviewer in Claude Code.
 
 ```bash
 /plugin marketplace add suchasplus/plugins4ca
@@ -27,13 +31,13 @@ claude plugin marketplace add suchasplus/plugins4ca
 claude plugin install cc-pi@plugin4review
 ```
 
-Requirements: Node.js ≥ 18.18, and the backend CLI installed and signed in (`pi auth check`, `agy usage`, `devin auth status` must succeed). The plugins only call the CLI on your machine; they bring no CLI of their own.
+Install Node.js 18.18+, Git and the reviewer CLI. Sign in and check the account with `pi auth check`, `agy usage` or `devin auth status`. If agy reports that no quota summary is available, try a small review to check access.
 
-Updates: `claude plugin marketplace update plugin4review`, or turn on auto-update for this marketplace in `/plugin`. To try a local checkout instead, add the marketplace by path: `/plugin marketplace add /absolute/path/to/plugin4review`.
+Updates: `claude plugin marketplace update plugin4review`, or turn on auto-update for this marketplace in `/plugin`. To try a local checkout instead, add the marketplace by path: `/plugin marketplace add /absolute/path/to/plugins4ca`.
 
 Upgrading from the earlier `pi`, `agy` or `devin` plugin names: uninstall the old plugin (`claude plugin uninstall pi@plugin4review`), refresh the marketplace, then install `cc-pi@plugin4review`. Commands move from `/pi:…` to `/cc-pi:…`. Job history and the review-gate setting start fresh, so turn the gate on again with `/cc-pi:setup --enable-review-gate` if you used it.
 
-The command set and job model follow [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc). The three plugins share one runtime (`core/`); each backend is a thin adapter (`core/lib/backends/<id>.mjs`).
+The command set and job model follow [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc). Each CLI has a small adapter in `core/lib/backends/<id>.mjs`.
 
 The same runtime also ships as **pi packages** `pi-agy` and `pi-devin` (see [below](#pi-packages-agy-and-devin-inside-pi)), so pi can call agy or Devin for reviews too, including a review gate.
 
@@ -54,8 +58,9 @@ In Codex, select the skill with `$` or ask in plain language.
 
 ```text
 $codex-devin:review setup
+$codex-devin:review
 $codex-devin:review Design and implement pagination, test it, then have Devin review it and fix confirmed regressions.
-$codex-devin:review --scope working-tree
+$codex-devin:review --scope working-tree --no-web
 $codex-devin:review adversarial-review --base main --background challenge the retry design
 $codex-devin:review status
 $codex-devin:review result <job-id>
@@ -64,6 +69,8 @@ $codex-devin:review cancel <job-id>
 
 - A plain review waits for the result. It covers staged, unstaged and non-ignored untracked files when the tree is dirty. On a clean tree it reviews the branch. `--base <ref>` compares committed changes since the merge base. Both modes accept `--model <id>` and optional focus text.
 - Devin runs read-only. A review-only request returns findings with severity, location and a suggested fix. For implementation requests, Codex checks the findings, applies confirmed fixes, runs tests and can request one follow-up review.
+- For background reviews, use the returned job ID with `status`, `result` or `cancel`. The phase changes from `starting` to `reviewing` when the CLI starts. Devin may stay silent until it returns the report.
+- Web search follows Devin's settings by default. Add `--no-web` to a normal or adversarial review to deny web searches and URL fetches for that run. Use `$codex-devin:review setup --no-web` to apply this to all reviews in this repository, including the automatic gate. `$codex-devin:review setup --web` restores the default while respecting existing permission restrictions.
 - Reviews send code to the configured Devin provider and count against its usage. Check untracked files for secrets first. Open the repository in Devin once to trust it interactively. Alternatively, `$codex-devin:review setup --trust-workspace` opts this repository into loading its Devin configuration without prompting. Undo with `--untrust-workspace`.
 - Codex keeps jobs, results and per-repository settings under `$XDG_STATE_HOME/codex-devin` (default `~/.local/state/codex-devin`). Override with `CODEX_DEVIN_PLUGIN_DATA` in the environment shared by Codex and its hooks. Claude Code settings are separate.
 
@@ -71,7 +78,7 @@ $codex-devin:review cancel <job-id>
 
 The gate is off by default. Review and trust both plugin hooks in Codex (`/hooks`), then run `$codex-devin:review setup --enable-review-gate` in the target repository. Disable with `$codex-devin:review setup --disable-review-gate`.
 
-On subsequent turns, the hooks compare the Git state at prompt submission and at stop. If it changed, Devin receives Git evidence and the last assistant response. The evidence can include earlier uncommitted changes or concurrent edits. A blocking finding asks Codex to verify it and continue once. A failed review reports a warning. The gate skips unchanged turns and does not require a manual review to run first.
+On subsequent turns, the hooks compare Git state at prompt submission and at stop. If it changed, Devin receives Git evidence and the last assistant response. The hooks do not infer which tools performed the edits. The evidence can include earlier uncommitted changes or concurrent edits. A blocking finding asks Codex to verify it and continue once. A failed review reports a warning. The gate skips unchanged turns and does not require a manual review to run first.
 
 ## Claude Code usage
 
@@ -112,7 +119,7 @@ On subsequent turns, the hooks compare the Git state at prompt submission and at
 | Effort | `--effort` → `--thinking` | `--effort` → `--effort` | not supported (pick a model variant such as `swe-2-1-high`) |
 | Cancel | CLI runs in its own process group; cancel kills the group | same | same, and `--process-model in-process` so the work is not left in the shared daemon |
 
-Large review inputs (over 192 KB) are written to `.git/<id>-review/…` and the reviewer is told to read that file. Nothing lands in the working tree, and the file is deleted after the run.
+For review inputs over 192 KiB the plugin writes the full diff under `.git/<id>-review/` and sends a summary with the file path. If the reviewer cannot read that path, check the reported scope before relying on its verdict. Normal completion and handled cancellation clean up the temporary input and CLI working files. A forced kill may leave them behind.
 
 ### Backend-specific notes
 
@@ -144,7 +151,8 @@ See [`pi-packages/pi-agy/README.md`](pi-packages/pi-agy/README.md) and [`pi-pack
 | Env var | Purpose |
 | --- | --- |
 | `PI_PLUGIN_BINARY` / `AGY_PLUGIN_BINARY` / `DEVIN_PLUGIN_BINARY` | Path to the CLI if it is not on `PATH` |
-| `REVIEW_PLUGIN_TIMEOUT_MS` | Per-run time limit (default 45 min) |
+| `CODEX_DEVIN_PLUGIN_DATA` | Override the Codex plugin data directory for both commands and hooks |
+| `REVIEW_PLUGIN_TIMEOUT_MS` | Per-run time limit (default 45 min). The Codex Stop review is capped at 14 min |
 | `REVIEW_PLUGIN_DEBUG_DIR` | Save each run's argv, raw stdout and stderr here |
 
 Claude Code stores jobs, review-gate and trust settings in each plugin's own Claude plugin data directory, keyed by repository.
@@ -158,8 +166,8 @@ npm test           # tests with fake backend CLIs and host events (no tokens spe
 npm run coverage   # tests + coverage report
 ```
 
-See `AGENTS.md` for the layout and the adapter contract.
+See [AGENTS.md](AGENTS.md) for the layout and the adapter contract.
 
 ## License
 
-Apache-2.0. Derived from openai/codex-plugin-cc; see `NOTICE`.
+[Apache-2.0](LICENSE). Derived from [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc). See [NOTICE](NOTICE).
