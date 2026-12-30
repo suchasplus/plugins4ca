@@ -8,12 +8,13 @@
   - `core/*-hook.mjs` are the SessionStart/SessionEnd and Stop hooks.
   - `core/lib/` holds the shared runtime: git context, state, jobs, rendering, the runner, and structured-output parsing.
   - `core/lib/backends/{pi,agy,devin}.mjs` are the per-CLI adapters. `common.mjs` documents the adapter contract.
-  - `core/lib/review-run.mjs` is the host-neutral review pipeline (context → prompt → run → JSON validation/repair) used by both hosts.
+  - `core/lib/review-run.mjs` is the host-neutral review pipeline (context → prompt → run → JSON validation/repair) used by all three hosts.
   - `core/pi/extension.mjs` is the pi extension: commands, model tools, background jobs.
   - `core/prompts/`, `core/schemas/` and `core/templates/` hold prompts, the review JSON schema, and the command/agent/skill/hook/manifest templates (`{{PLACEHOLDERS}}`).
 - `plugins/cc-<id>/` is **generated** by `npm run build`; never edit it by hand. The Claude Code plugin for backend `<id>` is named `cc-<id>` (`ccPluginName` in `common.mjs`), so its commands are `/cc-<id>:…`. Claude Code copies each plugin directory on install, so every plugin carries its own copy of the runtime, plus a generated `scripts/lib/backend.mjs` that selects its adapter.
+- `core/codex/` and `core/templates/codex/` supply the review-only Codex host, hooks, skill and manifest. `plugins/codex-devin/` and `.agents/plugins/marketplace.json` are generated. Keep Codex state and trust settings separate from Claude Code.
 - `pi-packages/pi-<id>/` (for each id in `PI_PACKAGE_IDS`: `agy`, `devin`) is a generated pi package: `extensions/index.mjs`, which comes from `core/pi/extension.mjs`, plus `lib/`, prompts and schemas. Never edit it by hand either.
-- `core/lib/review-gate.mjs` holds the stop-time gate's prompt builder and ALLOW/BLOCK parser, shared by the Claude Code Stop hook and the pi extension's `agent_before_settle` gate.
+- `core/lib/review-gate.mjs` holds the stop-time gate's prompt builder and ALLOW/BLOCK parser, shared by the Codex and Claude Code Stop hooks and the pi extension's `agent_before_settle` gate.
 - `.claude-plugin/marketplace.json` is generated too.
 
 ## Rules

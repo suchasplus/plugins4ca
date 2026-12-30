@@ -359,7 +359,7 @@ test("devin read-only runs pass a config that keeps the user's settings and adds
   fs.mkdirSync(path.join(home, ".config", "devin"), { recursive: true });
   fs.writeFileSync(
     path.join(home, ".config", "devin", "config.json"),
-    JSON.stringify({ agent: { model: "swe-2-1-xhigh" }, permissions: { allow: ["Exec(npm)"], deny: ["Exec(sudo)"] } })
+    JSON.stringify({ agent: { model: "swe-2-1-xhigh" }, permissions: { allow: ["Exec(npm)"], ask: ["Read(private/**)"], deny: ["Exec(sudo)"] } })
   );
   const workDir = makeTempDir();
   const repo = path.join(home, "src", "repo");
@@ -368,7 +368,9 @@ test("devin read-only runs pass a config that keeps the user's settings and adds
   assert.equal(path.dirname(configFile), workDir, "the config lives in the run's private temp dir");
   const config = JSON.parse(fs.readFileSync(configFile, "utf8"));
   assert.equal(config.agent.model, "swe-2-1-xhigh");
-  assert.deepEqual(config.permissions.allow, ["Exec(npm)"], "allow rules are kept: deny outranks them");
+  assert.deepEqual(Object.keys(config.permissions), ["deny"]);
+  assert.ok(config.permissions.deny.includes("Read(private/**)"));
+  assert.ok(config.permissions.deny.includes("mcp__*"));
   assert.equal(config.permissions.deny[0], "Exec(sudo)");
   for (const rule of devinModule.READ_ONLY_DENY) {
     assert.ok(config.permissions.deny.includes(rule), rule);

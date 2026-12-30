@@ -193,11 +193,12 @@ export function buildTurnEvidence(repoRoot, activity, { maxBytes = DEFAULT_EVIDE
     return capText(sections.join("\n\n"), maxBytes);
   }
 
+  const files = activity.files ?? [];
   const inRepo = [];
   const outside = [];
   // Compare real paths: transcripts may name /var/... while git reports /private/var/...
   const realRoot = realPathLoose(repoRoot);
-  for (const file of activity.files) {
+  for (const file of files) {
     const relative = path.relative(realRoot, realPathLoose(file));
     if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
       inRepo.push(relative);
@@ -206,10 +207,12 @@ export function buildTurnEvidence(repoRoot, activity, { maxBytes = DEFAULT_EVIDE
     }
   }
 
-  if (activity.files.length === 0) {
+  if (activity.gitOnly) {
+    sections.push("Only Git snapshots are available. The tools used and authorship of individual changes are unknown.");
+  } else if (files.length === 0) {
     sections.push("The previous turn made no direct file edits (no Edit/Write/MultiEdit/NotebookEdit calls).");
   } else {
-    sections.push(`Files the previous turn edited directly:\n${activity.files.map((file) => `- ${file}`).join("\n")}`);
+    sections.push(`Files the previous turn edited directly:\n${files.map((file) => `- ${file}`).join("\n")}`);
   }
   if (outside.length > 0) {
     sections.push(`Edited files outside this repository (not shown): ${outside.join(", ")}`);
@@ -228,7 +231,7 @@ export function buildTurnEvidence(repoRoot, activity, { maxBytes = DEFAULT_EVIDE
       sections.push("## New files", [...untracked].map((file) => formatUntrackedFile(repoRoot, file)).join("\n\n"));
     }
   }
-  const indirect = mayHaveIndirectChanges(activity);
+  const indirect = activity.gitOnly || mayHaveIndirectChanges(activity);
   if (indirect && (activity.baseHead || activity.startedAt)) {
     // Commits made during the turn leave a clean tree. Hosts that saw the turn start (pi)
     // pass HEAD as it was then; otherwise recover it from the reflog by the turn's start time.
@@ -252,7 +255,9 @@ export function buildTurnEvidence(repoRoot, activity, { maxBytes = DEFAULT_EVIDE
     );
     const newFiles = splitNul(git(repoRoot, ["ls-files", "--others", "--exclude-standard", "-z"]) ?? "").filter((file) => !shown.has(file));
     sections.push(
-      `The previous turn also ran shell commands or other tools${activity.otherTools?.length ? ` (${activity.otherTools.join(", ")})` : ""}, which may have changed other files. These are all other uncommitted changes (some may predate the previous turn). Current git status:`,
+      activity.gitOnly
+        ? "Current working tree (may include earlier or concurrent changes). Git status:"
+        : `The previous turn also ran shell commands or other tools${activity.otherTools?.length ? ` (${activity.otherTools.join(", ")})` : ""}, which may have changed other files. These are all other uncommitted changes (some may predate the previous turn). Current git status:`,
       git(repoRoot, ["status", "--short", "--untracked-files=all"])?.trim() || "(clean)"
     );
     if (changed.length > 0) {

@@ -4,6 +4,7 @@ import path from "node:path";
 import { runBackendTurn } from "./backend-run.mjs";
 import { collectReviewContext, ensureGitRepository, resolveReviewTarget, worktreeFingerprint } from "./git.mjs";
 import { interpolateTemplate, loadPromptTemplate } from "./prompts.mjs";
+import { terminationHooks } from "./runner.mjs";
 import { parseStructuredReply, readOutputSchema } from "./structured.mjs";
 
 /**
@@ -128,6 +129,7 @@ export async function runReview({
   model = null,
   effort = null,
   trustWorkspace = false,
+  noWeb = false,
   setupCommand = null,
   onProgress = null,
   turnOptions = {},
@@ -136,24 +138,34 @@ export async function runReview({
   ensureGitRepository(cwd);
   const target = resolveReviewTarget(cwd, { base, scope });
   const reviewName = reviewNameFor(kind);
-  const context = collectReviewContext(cwd, target, { spillDirName: `${adapter.id}-review` });
   const schemaPath = reviewSchemaPath(rootDir);
   const schema = readOutputSchema(schemaPath);
   const schemaText = JSON.stringify(schema, null, 2);
   const options = { ...turnOptions, onProgress };
+  const context = collectReviewContext(cwd, target, { spillDirName: `${adapter.id}-review` });
+  const removeSpill = () => {
+    if (context.spillFile) {
+      fs.rmSync(context.spillFile, { force: true });
+    }
+  };
   if (context.spillFile) {
-    onProgress?.({
-      message: `Review input is ${context.diffBytes} bytes; saved to ${context.spillFile} for the reviewer to read.`,
-      phase: "starting"
-    });
+    terminationHooks.add(removeSpill);
   }
-
-  const before = worktreeFingerprint(context.repoRoot);
   try {
+    if (context.spillFile) {
+      onProgress?.({
+        message: `Review input is ${context.diffBytes} bytes; saved to ${context.spillFile} for the reviewer to read.`,
+        phase: "starting"
+      });
+    }
+
+    const before = worktreeFingerprint(context.repoRoot);
     const turnRequest = {
       cwd: context.repoRoot,
       write: false,
       ephemeral: true,
+      phase: "reviewing",
+      noWeb,
       model,
       effort,
       trustWorkspace,
@@ -172,7 +184,7 @@ export async function runReview({
       onProgress?.({ message: `Reply was not valid review JSON (${parsed.parseError}); asking for a reformat.`, phase: "finalizing" });
       const repairRun = await runTurnWithRecovery(
         adapter,
-        { ...turnRequest, prompt: buildRepairPrompt({ rootDir, parseError: parsed.parseError, previousAnswer: run.finalMessage, schemaText }) },
+        { ...turnRequest, phase: "finalizing", prompt: buildRepairPrompt({ rootDir, parseError: parsed.parseError, previousAnswer: run.finalMessage, schemaText }) },
         options,
         runner
       );
@@ -207,8 +219,7 @@ export async function runReview({
       context: { repoRoot: context.repoRoot, branch: context.branch, summary: context.summary, inputMode: context.inputMode }
     };
   } finally {
-    if (context.spillFile) {
-      fs.rmSync(context.spillFile, { force: true });
-    }
+    terminationHooks.delete(removeSpill);
+    removeSpill();
   }
 }

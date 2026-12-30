@@ -11,7 +11,7 @@ import { ccPluginName, checkBinary, confineReadPaths, emitProgress, firstLine, r
 // allow `exec`/`Write(**)`/`Read(**)` and turn a "read-only" normal-mode run into a
 // write-capable one (verified on devin 3000.17). Deny rules win over allow at every
 // level, so read-only runs pass `--config` with these denies merged into the user config.
-export const READ_ONLY_DENY = ["exec", "edit", "Write(**)", "Fetch(**)"];
+export const READ_ONLY_DENY = ["exec", "edit", "Write(**)", "Fetch(**)", "mcp__*"];
 
 export function userConfigPath({ env = process.env, platform = process.platform, home = os.homedir() } = {}) {
   if (platform === "win32") {
@@ -48,12 +48,17 @@ export function readOnlyDeniedPaths({ repoRoot, home, gitDir = null, confine = c
 }
 
 /** The user's devin config (kept for model and login settings) plus read-only deny rules. */
-export function buildReadOnlyConfig({ userConfig = null, home, repoRoot, deniedPaths = null } = {}) {
+export function buildReadOnlyConfig({ userConfig = null, home, repoRoot, deniedPaths = null, noWeb = false } = {}) {
   const base = userConfig && typeof userConfig === "object" && !Array.isArray(userConfig) ? userConfig : {};
   const permissions = base.permissions && typeof base.permissions === "object" ? base.permissions : {};
   const reads = (deniedPaths ?? sensitiveReadPaths({ home, repoRoot })).flatMap((entry) => readRulesFor(entry));
-  const deny = [...new Set([...(Array.isArray(permissions.deny) ? permissions.deny : []), ...READ_ONLY_DENY, ...reads])];
-  return { ...base, permissions: { ...permissions, deny } };
+  // Non-interactive runs cannot ask. Preserve those restrictions as denials
+  // and never forward a user's preapproved tools into a review session.
+  const inherited = [permissions.deny, permissions.ask].filter(Array.isArray).flat();
+  // Devin evaluates web_search separately from URL fetch permissions.
+  const webRules = noWeb ? ["web_search", "webfetch"] : [];
+  const deny = [...new Set([...inherited, ...READ_ONLY_DENY, ...webRules, ...reads])];
+  return { ...base, permissions: { deny } };
 }
 
 /**
@@ -115,13 +120,14 @@ const devin = {
     return { loggedIn: false, detail: shorten(firstLine(text) || `exit ${result.status}`, 200) };
   },
 
-  buildRun({ prompt, write = false, model = null, resumeSessionId = null, workDir, cwd = null, env = process.env, trustWorkspace = false, setupCommand = null }) {
+  buildRun({ prompt, write = false, noWeb = false, model = null, resumeSessionId = null, workDir, cwd = null, env = process.env, trustWorkspace = false, setupCommand = null }) {
     if (!workDir) {
       throw new Error("devin runs need a workDir for the prompt and export files.");
     }
     const promptFile = path.join(workDir, "prompt.md");
     const exportFile = path.join(workDir, "export.json");
-    fs.writeFileSync(promptFile, String(prompt), "utf8");
+    const constraints = !write && noWeb ? "Do not search the web or fetch URLs. Use only local repository evidence.\n\n" : "";
+    fs.writeFileSync(promptFile, constraints + String(prompt), "utf8");
 
     const args = ["--prompt-file", promptFile, "--export", exportFile];
     if (write) {
@@ -140,7 +146,7 @@ const devin = {
         gitDir = null;
       }
       const deniedPaths = readOnlyDeniedPaths({ repoRoot: cwd, home, gitDir });
-      const config = buildReadOnlyConfig({ userConfig: readUserConfig(userConfigPath({ env, home })), home, repoRoot: cwd, deniedPaths });
+      const config = buildReadOnlyConfig({ userConfig: readUserConfig(userConfigPath({ env, home })), home, repoRoot: cwd, deniedPaths, noWeb });
       fs.writeFileSync(configFile, `${JSON.stringify(config, null, 2)}\n`, "utf8");
       args.push("--config", configFile);
     }

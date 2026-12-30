@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "codex-devin",
+  "version": "0.1.0",
+  "description": "Let Codex implement changes and ask the local Devin CLI for an independent read-only code review.",
+  "author": { "name": "plugin4review" },
+  "license": "Apache-2.0",
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/hooks.json",
+      "interface": {
+        "displayName": "Devin Review",
+        "shortDescription": "Review Codex changes with Devin CLI",
+        "category": "Developer Tools",
+        "defaultPrompt": [
+          "Use $codex-devin:review to review my current changes.",
+          "Use $codex-devin:review to challenge the design of this branch against main."
+        ]
+      }
+    }
+  }
+}
