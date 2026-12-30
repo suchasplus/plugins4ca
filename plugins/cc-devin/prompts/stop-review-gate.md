@@ -12,7 +12,7 @@ Challenge whether that specific work and its design choices should ship.
 </task>
 
 <previous_turn_evidence>
-Collected by the host from the session transcript and git. You may not be able to run git yourself; treat this as the record of what changed, and read the listed files for context.
+Collected by the host from Git and any available turn activity. You may not be able to run git yourself; treat this as the record of what changed, and read the listed files for context.
 {{TURN_EVIDENCE}}
 </previous_turn_evidence>
 

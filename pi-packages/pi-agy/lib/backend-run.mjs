@@ -4,7 +4,7 @@ import path from "node:path";
 import process from "node:process";
 
 import { resolveBinary } from "./backends/common.mjs";
-import { resolveRunTimeoutMs, runBackendProcess } from "./runner.mjs";
+import { resolveRunTimeoutMs, runBackendProcess, terminationHooks } from "./runner.mjs";
 
 /**
  * Runs one turn of `adapter` and returns its RunOutcome plus process diagnostics.
@@ -14,6 +14,9 @@ export async function runBackendTurn(adapter, request, options = {}) {
   const env = options.env ?? process.env;
   const onProgress = options.onProgress ?? null;
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `${adapter.id}-run-`));
+  // A forwarded signal exits the companion without unwinding this async frame.
+  const cleanup = () => fs.rmSync(workDir, { recursive: true, force: true });
+  terminationHooks.add(cleanup);
   try {
     const built = adapter.buildRun({ ...request, workDir, env });
     const { args, stdin, context } = built;
@@ -31,7 +34,12 @@ export async function runBackendTurn(adapter, request, options = {}) {
       stdin,
       timeoutMs: resolveRunTimeoutMs(env, options.timeoutMs),
       onLine: (line) => parser.onLine(line, onProgress),
-      onSpawn: (pid) => onProgress?.({ message: `${binary} started (pid ${pid}).`, childPid: pid }),
+      onSpawn: (pid) => onProgress?.({
+        message: `${binary} started (pid ${pid}).`,
+        childPid: pid,
+        // Some CLIs (Devin --print) emit nothing until the final response.
+        phase: request.phase ?? "running"
+      }),
       spawnImpl: options.spawnImpl,
       signal: options.signal ?? null,
       forwardSignals: options.forwardSignals ?? true
@@ -59,6 +67,7 @@ export async function runBackendTurn(adapter, request, options = {}) {
       argv: [binary, ...args]
     };
   } finally {
-    fs.rmSync(workDir, { recursive: true, force: true });
+    terminationHooks.delete(cleanup);
+    cleanup();
   }
 }

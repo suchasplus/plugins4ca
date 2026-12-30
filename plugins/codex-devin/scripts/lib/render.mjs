@@ -193,6 +193,7 @@ export function renderSetupReport(report) {
     `- auth: ${report.auth.detail}`,
     ...(report.auth.quota ? [`- quota: ${report.auth.quota}`] : []),
     `- review gate: ${report.reviewGateEnabled ? "enabled" : "disabled"}`,
+    ...(report.noWeb === undefined ? [] : [`- web search: ${report.noWeb ? "disabled" : "Devin defaults"}`]),
     ...(report.workspaceTrusted === undefined ? [] : [`- workspace trusted for plugin runs: ${report.workspaceTrusted ? "yes" : "no"}`]),
     ""
   ];

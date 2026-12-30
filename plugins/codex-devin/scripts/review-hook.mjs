@@ -53,7 +53,7 @@ async function handle(input) {
   }
 
   const head = start.baseline.split(":")[0];
-  const activity = { files: [], usedShell: true, baseHead: head === "(no commits)" ? emptyTreeId(cwd) : head };
+  const activity = { gitOnly: true, baseHead: head === "(no commits)" ? emptyTreeId(cwd) : head };
   const prompt = buildReviewGatePrompt(root, {
     host: "Codex",
     setupCommand: "$codex-devin:review setup",
@@ -68,6 +68,7 @@ async function handle(input) {
     prompt,
     write: false,
     ephemeral: true,
+    noWeb: Boolean(config.noWeb),
     trustWorkspace: Boolean(config.trustWorkspace)
   }, { timeoutMs });
   if (!run.ok) {

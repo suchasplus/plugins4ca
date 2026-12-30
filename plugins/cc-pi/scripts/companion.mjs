@@ -68,8 +68,8 @@ function printUsage() {
   if (backend.reviewOnly) {
     console.log([
       "Usage: node scripts/companion.mjs <command> [options]",
-      "  setup [--enable-review-gate|--disable-review-gate] [--trust-workspace|--untrust-workspace]",
-      "  review | adversarial-review [--base <ref> | --scope auto|working-tree|branch] [--model <id>] [--background|--wait] [-- focus]",
+      "  setup [--enable-review-gate|--disable-review-gate] [--trust-workspace|--untrust-workspace] [--no-web|--web]",
+      "  review | adversarial-review [--base <ref> | --scope auto|working-tree|branch] [--model <id>] [--no-web] [--background|--wait] [-- focus]",
       "  status [job-id] [--wait] | result [job-id] | cancel [job-id]"
     ].join("\n"));
     return;
@@ -198,6 +198,7 @@ function buildSetupReport(cwd, actionsTaken = []) {
     backend: backendStatus,
     auth: authStatus,
     reviewGateEnabled: Boolean(config.stopReviewGate),
+    ...(backend.reviewOnly ? { noWeb: Boolean(config.noWeb) } : {}),
     ...(backend.supportsWorkspaceTrust ? { workspaceTrusted: Boolean(config.trustWorkspace) } : {}),
     actionsTaken,
     nextSteps
@@ -207,10 +208,13 @@ function buildSetupReport(cwd, actionsTaken = []) {
 function handleSetup(argv) {
   const { options } = parseCommandInput(argv, {
     valueOptions: ["cwd"],
-    booleanOptions: ["json", "enable-review-gate", "disable-review-gate", "trust-workspace", "untrust-workspace"]
+    booleanOptions: ["json", "enable-review-gate", "disable-review-gate", "trust-workspace", "untrust-workspace", ...(backend.reviewOnly ? ["no-web", "web"] : [])]
   });
   if ((options["trust-workspace"] || options["untrust-workspace"]) && !backend.supportsWorkspaceTrust) {
     throw new Error(`${NAME} has no workspace trust setting.`);
+  }
+  if (options["no-web"] && options.web) {
+    throw new Error("Choose either --no-web or --web.");
   }
   if (options["trust-workspace"] && options["untrust-workspace"]) {
     throw new Error("Choose either --trust-workspace or --untrust-workspace.");
@@ -237,6 +241,10 @@ function handleSetup(argv) {
     actionsTaken.push(`Removed plugin trust for ${workspaceRoot}.`);
   }
 
+  if (options["no-web"] || options.web) {
+    setConfig(workspaceRoot, "noWeb", Boolean(options["no-web"]));
+    actionsTaken.push(options.web ? "Restored Devin's web search settings." : "Disabled web search for reviews in this repository.");
+  }
   const report = buildSetupReport(cwd, actionsTaken);
   outputResult(options.json ? report : renderSetupReport(report), options.json);
 }
@@ -272,6 +280,7 @@ async function executeReviewRun(request) {
     kind: request.kind,
     base: request.base,
     scope: request.scope,
+    noWeb: request.noWeb,
     focusText: request.focusText,
     model: request.model,
     effort: request.effort,
@@ -503,7 +512,7 @@ function enqueueBackgroundJob(cwd, job, request) {
 async function handleReview(argv, kind) {
   const { options, positionals } = parseCommandInput(argv, {
     valueOptions: ["base", "scope", "model", "effort", "cwd"],
-    booleanOptions: ["json", "background", "wait", "write"],
+    booleanOptions: ["json", "background", "wait", "write", ...(backend.reviewOnly ? ["no-web"] : [])],
     aliasMap: { m: "model" }
   });
 
@@ -529,7 +538,8 @@ async function handleReview(argv, kind) {
     summary: `${reviewName} ${target.label}`
   });
 
-  const request = { cwd, base: options.base, scope: options.scope, model, effort, focusText, kind };
+  const noWeb = backend.reviewOnly && Boolean(options["no-web"] || getConfig(workspaceRoot).noWeb);
+  const request = { cwd, base: options.base, scope: options.scope, model, effort, focusText, kind, noWeb };
   // Claude Code detaches its own shell. Codex needs a tracked worker.
   if (backend.reviewOnly && options.background) {
     ensureBackendAvailable(cwd);

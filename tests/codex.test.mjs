@@ -71,6 +71,7 @@ test("Codex runs Devin on the Git changes and leaves implementation to Codex", (
   assert.equal(result.target.mode, "working-tree");
   const [review] = readLog(log);
   assertReadOnly(review);
+  assert.ok(!review.files["--config"].permissions.deny.includes("web_search"));
   assert.ok(!review.argv.includes("--respect-workspace-trust"));
   assert.equal(review.argv[review.argv.indexOf("--model") + 1], "fast");
   assert.match(review.input, /new_change = True/);
@@ -103,24 +104,76 @@ test("background adversarial review tracks a branch review through result", () =
   git(cwd, ["checkout", "-qb", "feature"]);
   git(cwd, ["commit", "-qam", "feature"]);
   fs.writeFileSync(path.join(cwd, "bank.py"), "pending_only\n");
-  const { jobId } = json("adversarial-review", "--base", "main", "--background", "--", "concurrency");
+  const { jobId } = json("adversarial-review", "--base", "main", "--background", "--no-web", "--", "concurrency");
   const { job } = json("status", jobId, "--wait", "--timeout-ms", "10000", "--poll-interval-ms", "100");
   assert.equal(job.status, "completed");
   assert.match(command("result", jobId).stdout, /bank.py:13-15/);
   const [review] = readLog(log);
   assertReadOnly(review);
+  assert.ok(review.files["--config"].permissions.deny.includes("web_search"));
   assert.match(review.input, /adversarial software review/);
   assert.match(review.input, /concurrency/);
   assert.match(review.input, /other.balance/);
   assert.doesNotMatch(review.input, /pending_only/);
 });
 
-test("Codex cancels a running background review", async () => {
-  const { json, log } = fixture({ FAKE_MODE: "sleep", REVIEW_PLUGIN_TIMEOUT_MS: "20000" });
+test("a silent CLI leaves starting on spawn and cancellation removes both temporary locations", async () => {
+  const { json, log, cwd } = fixture({ FAKE_MODE: "sleep", REVIEW_PLUGIN_TIMEOUT_MS: "20000" });
+  fs.appendFileSync(path.join(cwd, "bank.py"), "# change\n".repeat(25000));
   const { jobId } = json("review", "--background");
   await waitFor(() => readLog(log).length > 0);
+  const { argv } = readLog(log)[0];
+  const workDir = path.dirname(argv[argv.indexOf("--config") + 1]);
+  const spillDir = path.join(cwd, ".git", "devin-review");
+  const [spill] = fs.readdirSync(spillDir);
+  const active = json("status", jobId).job;
+  assert.equal(active.phase, "reviewing");
+  assert.ok(active.childPid > 0);
+  assert.ok(fs.existsSync(path.join(workDir, "prompt.md")));
+  assert.ok(fs.existsSync(path.join(workDir, "devin-read-only-config.json")));
+  assert.ok(spill);
   assert.equal(json("cancel", jobId).status, "cancelled");
+  await waitFor(() => !fs.existsSync(workDir) && !fs.existsSync(path.join(spillDir, spill)));
   assert.equal(json("status", jobId).job.status, "cancelled");
+});
+
+test("no-web covers JSON repair without changing later reviews", () => {
+  const valid = JSON.stringify({ verdict: "approve", summary: "ok", findings: [], next_steps: [] });
+  const { json, log } = fixture({ FAKE_RESPONSES: JSON.stringify(["invalid", valid, valid]) });
+  assert.equal(json("review", "--no-web").repaired, true);
+  json("review");
+  const [initial, repair, normal] = readLog(log);
+  for (const call of [initial, repair]) {
+    assertReadOnly(call);
+    assert.ok(call.files["--config"].permissions.deny.includes("web_search"));
+    assert.ok(call.files["--config"].permissions.deny.includes("webfetch"));
+    assert.match(call.input, /Do not search the web/);
+  }
+  assert.ok(!normal.files["--config"].permissions.deny.includes("web_search"));
+});
+
+test("repository no-web setting applies to reviews and Stop until reset, preserving user denials", () => {
+  const { json, log, env, hook, command, cwd } = fixture({ FAKE_RESPONSES: '["ALLOW: ok"]' });
+  assert.notEqual(command("setup", "--web", "--no-web").status, 0);
+  assert.equal(json("setup", "--enable-review-gate", "--no-web").noWeb, true);
+  hook("UserPromptSubmit");
+  fs.appendFileSync(path.join(cwd, "bank.py"), "# local change\n");
+  fs.writeFileSync(path.join(cwd, "new.py"), "fresh_change = True\n");
+  assert.deepEqual(hook("Stop"), {});
+  const [gate] = readLog(log);
+  assert.ok(gate.files["--config"].permissions.deny.includes("web_search"));
+  assert.match(gate.input, /local change/);
+  assert.match(gate.input, /fresh_change = True/);
+  assert.doesNotMatch(gate.input, /made no direct file edits|also ran shell commands|from the session transcript/);
+  delete env.FAKE_RESPONSES;
+  json("review");
+  assert.equal(json("setup", "--web").noWeb, false);
+  json("review");
+  const settings = path.join(env.XDG_CONFIG_HOME, "devin");
+  fs.mkdirSync(settings, { recursive: true });
+  fs.writeFileSync(path.join(settings, "config.json"), JSON.stringify({ permissions: { deny: ["web_search"] } }));
+  json("review");
+  assert.deepEqual(readLog(log).map(call => call.files["--config"].permissions.deny.includes("web_search")), [true, true, false, true]);
 });
 
 test("Codex gate skips disabled, unchanged and unrelated turns, then blocks once on a committed change", () => {
@@ -147,6 +200,8 @@ test("Codex gate skips disabled, unchanged and unrelated turns, then blocks once
   assertReadOnly(calls[0]);
   assert.match(calls[0].input, /previous Codex turn/);
   assert.match(calls[0].input, /Changed transfer/);
+  assert.match(calls[0].input, /Only Git snapshots/);
+  assert.doesNotMatch(calls[0].input, /made no direct file edits|also ran shell commands/);
   assert.match(calls[0].input, /other.balance/);
 });
 
