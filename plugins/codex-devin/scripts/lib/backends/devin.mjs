@@ -5,7 +5,7 @@ import process from "node:process";
 
 import { resolveGitDir } from "../git.mjs";
 import { runCommand, stripAnsi } from "../process.mjs";
-import { ccPluginName, checkBinary, confineReadPaths, emitProgress, firstLine, resolveBinary, sensitiveReadPaths, shorten } from "./common.mjs";
+import { checkBinary, confineReadPaths, emitProgress, firstLine, resolveBinary, sensitiveReadPaths, shorten } from "./common.mjs";
 
 // A repository's own `.devin/config.json` outranks the user config, so a reviewed repo can
 // allow `exec`/`Write(**)`/`Read(**)` and turn a "read-only" normal-mode run into a
@@ -88,7 +88,7 @@ function readUserConfig(file) {
 }
 
 // The Claude Code plugin's setup command; the pi extension passes its own.
-const DEFAULT_SETUP_COMMAND = `/${ccPluginName("devin")}:setup`;
+const DEFAULT_SETUP_COMMAND = "/devin:setup";
 const devin = {
   id: "devin",
   displayName: "Devin",
@@ -154,7 +154,7 @@ const devin = {
     // actually stops the work.
     args.push("--process-model", "in-process");
     if (trustWorkspace) {
-      // Only when the user ran `/cc-devin:setup --trust-workspace` (or /devin-setup in pi) for this repository.
+      // Only when the user ran `/devin:setup --trust-workspace` (or /devin-setup in pi) for this repository.
       args.push("--respect-workspace-trust", "false");
     }
     if (model) {

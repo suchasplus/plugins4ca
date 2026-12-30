@@ -65,7 +65,7 @@ test("stop gate allows on ALLOW and blocks on BLOCK", () => {
   const calls = fs.readFileSync(allowEnv.log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   assert.ok(calls[0].argv.includes("--tools"), "stop gate must run read-only");
   assert.match(calls[0].input, /Previous Claude response:\nDone\./);
-  assert.match(calls[0].input, /\/cc-pi:setup/);
+  assert.match(calls[0].input, /\/pi:setup/);
 
   const blockEnv = { ...allowEnv.env, FAKE_RESPONSES: JSON.stringify(["BLOCK: transfer still credits first"]), FAKE_COUNTER: path.join(makeTempDir(), "c") };
   const blocked = runHook("pi", "stop-review-gate-hook.mjs", { cwd: repo }, { env: blockEnv });
@@ -104,7 +104,7 @@ test("interpretStopReviewResult maps every companion outcome to a verdict", asyn
   const timedOut = interpretStopReviewResult({ error: { code: "ETIMEDOUT" }, status: null, stdout: "", stderr: "" });
   assert.equal(timedOut.ok, false);
   assert.equal(timedOut.finding, undefined, "a timeout is a failure, not a finding");
-  assert.match(timedOut.reason, /timed out after 15 minutes\. Run \/cc-pi:review --wait/);
+  assert.match(timedOut.reason, /timed out after 15 minutes\. Run \/pi:review --wait/);
 
   assert.match(interpretStopReviewResult({ status: 0, stdout: "not json", stderr: "" }).reason, /returned invalid JSON/);
   assert.match(interpretStopReviewResult({ status: 0, stdout: "", stderr: "" }).reason, /returned invalid JSON/);
@@ -116,11 +116,11 @@ test("interpretStopReviewResult maps every companion outcome to a verdict", asyn
     stderr: "ignored"
   });
   assert.equal(payloadError.ok, false);
-  assert.match(payloadError.reason, /review failed: quota exhausted Run \/cc-pi:review/);
+  assert.match(payloadError.reason, /review failed: quota exhausted Run \/pi:review/);
   assert.doesNotMatch(payloadError.reason, /stack|ignored/);
 
   assert.match(interpretStopReviewResult({ status: 2, stdout: "garbage", stderr: "\n  boom\nmore" }).reason, /review failed: boom Run/);
-  assert.match(interpretStopReviewResult({ status: 2, stdout: "", stderr: "" }).reason, /review failed\. Run \/cc-pi:review/);
+  assert.match(interpretStopReviewResult({ status: 2, stdout: "", stderr: "" }).reason, /review failed\. Run \/pi:review/);
   assert.match(interpretStopReviewResult({ status: 1, stdout: undefined, stderr: undefined }).reason, /review failed\. Run/);
 });
 
@@ -138,7 +138,7 @@ test("stop gate reports a running job of this session in notes and block reasons
     const off = runHook("pi", "stop-review-gate-hook.mjs", { cwd: repo, session_id: "sess-run" }, { env: hookEnv });
     assert.equal(off.status, 0, off.stderr);
     assert.equal(off.stdout, "");
-    assert.match(off.stderr, new RegExp(`job ${jobId} is still running\\. Check /cc-pi:status and use /cc-pi:cancel ${jobId}`));
+    assert.match(off.stderr, new RegExp(`job ${jobId} is still running\\. Check /pi:status and use /pi:cancel ${jobId}`));
 
     // Another session's job is not this session's business.
     const other = runHook("pi", "stop-review-gate-hook.mjs", { cwd: repo, session_id: "someone-else" }, { env: hookEnv });
@@ -198,7 +198,7 @@ test("render helpers produce status, results and cancel reports", async () => {
   const job = { id: "task-1", status: "completed", kindLabel: "rescue", title: "Devin Task", threadId: "s1", jobClass: "task", write: true, summary: "did it", phase: "done", duration: "3s", logFile: "/l" };
   const detail = render.renderJobStatusReport(job);
   assert.match(detail, /Resume in Devin: devin --resume s1/);
-  assert.match(detail, /\/cc-devin:review --wait/);
+  assert.match(detail, /\/devin:review --wait/);
   const status = render.renderStatusReport({ config: { stopReviewGate: true }, running: [{ ...job, status: "running", elapsed: "1s", progressPreview: ["Calling read"] }], latestFinished: job, recent: [{ ...job, id: "task-0", status: "failed" }], needsReview: true });
   assert.match(status, /\| task-1 \| rescue \| running/);
   assert.match(status, /stop-time review gate is enabled/);

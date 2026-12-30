@@ -12,4 +12,4 @@ Present the full command output to the user. Do not summarize or condense it. Pr
 - The complete result payload, including verdict, summary, findings, details, artifacts, and next steps
 - File paths and line numbers exactly as reported
 - Any error messages or parse errors
-- Follow-up commands such as `/cc-devin:status <id>` and `/cc-devin:review`
+- Follow-up commands such as `/devin:status <id>` and `/devin:review`

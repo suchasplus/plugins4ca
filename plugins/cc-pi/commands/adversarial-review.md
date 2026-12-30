@@ -39,10 +39,10 @@ Argument handling:
 - Do not strip `--wait` or `--background` yourself.
 - Do not weaken the adversarial framing or rewrite the user's focus text.
 - The companion script parses `--wait` and `--background`, but Claude Code's `Bash(..., run_in_background: true)` is what actually detaches the run.
-- `/cc-pi:adversarial-review` uses the same review target selection as `/cc-pi:review`.
+- `/pi:adversarial-review` uses the same review target selection as `/pi:review`.
 - It supports working-tree review, branch review, and `--base <ref>`.
 - It does not support `--scope staged` or `--scope unstaged`.
-- Unlike `/cc-pi:review`, it can still take extra focus text after the flags.
+- Unlike `/pi:review`, it can still take extra focus text after the flags.
 
 Foreground flow:
 - Run:
@@ -63,4 +63,4 @@ Bash({
 })
 ```
 - Do not call `BashOutput` or wait for completion in this turn.
-- After launching the command, tell the user: "Pi adversarial review started in the background. Check `/cc-pi:status` for progress."
+- After launching the command, tell the user: "Pi adversarial review started in the background. Check `/pi:status` for progress."

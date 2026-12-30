@@ -7,7 +7,6 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import backend from "./lib/backend.mjs";
-import { ccPluginName } from "./lib/backends/common.mjs";
 import { parseArgs, splitRawArgumentString } from "./lib/args.mjs";
 import { runBackendTurn } from "./lib/backend-run.mjs";
 import { readStdinIfPiped } from "./lib/fs.mjs";
@@ -62,7 +61,7 @@ const DEFAULT_CONTINUE_PROMPT =
   "Continue from the current thread state. Pick the next highest-value step and follow through until the task is resolved.";
 const ID = backend.id;
 const NAME = backend.displayName;
-const COMMAND = backend.commandPrefix ?? `/${ccPluginName(ID)}:`;
+const COMMAND = backend.commandPrefix ?? `/${ID}:`;
 
 function printUsage() {
   if (backend.reviewOnly) {

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "codex-pi",
-  "version": "0.1.0",
+  "name": "pi",
+  "version": "0.2.0",
   "description": "Let Codex implement changes and ask the local Pi CLI for an independent read-only code review.",
   "author": { "name": "plugin4review" },
   "license": "Apache-2.0",
@@ -13,8 +13,8 @@
         "shortDescription": "Review Codex changes with Pi CLI",
         "category": "Developer Tools",
         "defaultPrompt": [
-          "Use $codex-pi:review to review my current changes.",
-          "Use $codex-pi:review to challenge the design of this branch against main."
+          "Use $pi:review to review my current changes.",
+          "Use $pi:review to challenge the design of this branch against main."
         ]
       }
     }

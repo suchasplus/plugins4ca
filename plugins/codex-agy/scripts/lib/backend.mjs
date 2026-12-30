@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import adapter from "./backends/agy.mjs";
 
-const commandPrefix = "$codex-agy:review ";
+const commandPrefix = "$agy:review ";
 
 export default {
   ...adapter,

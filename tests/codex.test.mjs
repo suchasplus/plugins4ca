@@ -54,14 +54,15 @@ for (const id of BACKENDS) {
     assert.equal(adapter.dataDir({ [`CODEX_${id.toUpperCase()}_PLUGIN_DATA`]: "/custom" }), "/custom");
     assert.throws(() => adapter.buildRun({ write: true }), /cannot run write tasks/);
     const catalog = readJson(path.join(REPO_ROOT, ".agents", "plugins", "marketplace.json"));
-    const entry = catalog.plugins.find((item) => item.name === `codex-${id}`);
+    const entry = catalog.plugins.find((item) => item.name === id);
     assert.equal(path.resolve(REPO_ROOT, entry.source.path), root);
     const manifest = readJson(path.join(root, "plugin.json"));
-    assert.equal(manifest.name, entry.name);
+    assert.equal(manifest.name, id);
+    assert.equal(adapter.commandPrefix, `$${id}:review `);
     assert.equal(manifest.version, readJson(path.join(REPO_ROOT, "package.json")).version);
     const skill = path.join(root, "skills", "review");
     assert.match(fs.readFileSync(path.join(skill, "SKILL.md"), "utf8"), /^---\nname: review\n/);
-    const prefix = `$codex-${id}:review`;
+    const prefix = `$${id}:review`;
     assert.ok(fs.readFileSync(path.join(skill, "SKILL.md"), "utf8").includes(prefix));
     assert.ok(fs.readFileSync(path.join(skill, "agents/openai.yaml"), "utf8").includes(prefix));
     assert.ok(manifest.extensions["com.openai"].interface.defaultPrompt.every(text => text.includes(prefix)));
@@ -104,7 +105,7 @@ test("Codex workspace trust, gate and review jobs are independent from Claude Co
   const { env, cwd, json, command } = fixture({ FAKE_MODE: "untrusted" });
   const refused = command("review");
   assert.equal(refused.status, 1);
-  assert.match(refused.stdout, /\$codex-devin:review setup --trust-workspace/);
+  assert.match(refused.stdout, /\$devin:review setup --trust-workspace/);
   assert.equal(json("setup", "--trust-workspace", "--enable-review-gate").workspaceTrusted, true);
   assert.equal(json("review").backend.status, 0);
   const claude = runCompanionJson("devin", ["setup"], { env, cwd }).json;
@@ -260,7 +261,7 @@ for (const id of ["pi", "agy"]) {
     const setup = json("setup");
     assert.equal(setup.ready, true);
     assert.equal(setup.reviewGateEnabled, false);
-    assert.ok(setup.nextSteps[0].includes(`$codex-${id}:review setup`));
+    assert.ok(setup.nextSteps[0].includes(`$${id}:review setup`));
     assert.ok(!("noWeb" in setup || "workspaceTrusted" in setup));
     const help = command("help").stdout;
     assert.match(help, /--effort/);
@@ -302,7 +303,7 @@ for (const id of ["pi", "agy"]) {
     assert.equal(calls.length, 2);
     for (const call of calls) checkReviewer(call, id);
     assert.match(calls[0].input, /adversarial software review/);
-    assert.ok(calls[1].input.includes(`$codex-${id}:review setup`));
+    assert.ok(calls[1].input.includes(`$${id}:review setup`));
     assert.match(calls[1].input, /gate test/);
   });
 }

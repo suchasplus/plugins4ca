@@ -1,6 +1,6 @@
 # pi-devin
 
-A [pi](https://pi.dev) package that lets pi use the **Devin CLI** (`devin`) as an independent code reviewer and delegate. It is generated from the plugin4review monorepo (`core/`), the same runtime as the Claude Code `cc-devin` plugin.
+A [pi](https://pi.dev) package that lets pi use the **Devin CLI** (`devin`) as an independent code reviewer and delegate. It is generated from the plugin4review monorepo (`core/`), the same runtime as the Claude Code `devin` plugin.
 
 ## Install
 
