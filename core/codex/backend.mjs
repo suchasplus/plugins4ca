@@ -2,22 +2,23 @@
 // from Claude Code, even if Codex is started from a Claude Code shell.
 import os from "node:os";
 import path from "node:path";
-import devin from "./backends/devin.mjs";
+import adapter from "./backends/{{ID}}.mjs";
 
-const commandPrefix = "$codex-devin:review ";
+const commandPrefix = "${{PLUGIN}}:review ";
 
 export default {
-  ...devin,
+  ...adapter,
   commandPrefix,
   reviewOnly: true,
-  loginHint: "Run `devin auth login` in your terminal, then rerun setup.",
+  supportsWebControl: adapter.id === "devin",
+  loginHint: adapter.loginHint.replace("`!", "`"),
   dataDir(env) {
-    return env.CODEX_DEVIN_PLUGIN_DATA || path.join(env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "codex-devin");
+    return env[`CODEX_${adapter.id.toUpperCase()}_PLUGIN_DATA`] || path.join(env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "{{PLUGIN}}");
   },
   buildRun(request) {
     if (request.write) {
       throw new Error("The Codex reviewer cannot run write tasks.");
     }
-    return devin.buildRun({ ...request, write: false, setupCommand: commandPrefix + "setup" });
+    return adapter.buildRun({ ...request, write: false, setupCommand: commandPrefix + "setup" });
   }
 };

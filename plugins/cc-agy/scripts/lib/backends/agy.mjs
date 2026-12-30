@@ -139,6 +139,9 @@ const agy = {
       return { loggedIn: true, detail: "signed in", quota: summarizeQuota(payload.response) };
     }
     const detail = firstLine(stripAnsi(result.stderr || payload?.error || result.stdout)) || `exit ${result.status}`;
+    if (/no quota summary is available for this account/i.test(detail)) {
+      return { loggedIn: null, detail: "agy cannot report quota for this account. Login is unverified." };
+    }
     return { loggedIn: false, detail: `agy usage failed: ${shorten(detail, 200)}` };
   },
 

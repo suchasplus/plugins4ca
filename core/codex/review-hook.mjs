@@ -12,7 +12,7 @@ import { buildTurnEvidence } from "./lib/turn-evidence.mjs";
 import { resolveWorkspaceRoot } from "./lib/workspace.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const manualHint = "Run $codex-devin:review manually.";
+const manualHint = `Run ${backend.commandPrefix.trim()} manually.`;
 
 // Remember only git fingerprints and turn IDs. Do not persist prompts or
 // transcripts. Bound the number of entries left by interrupted Codex sessions.
@@ -41,7 +41,7 @@ async function handle(input) {
   if (!config.turns?.some(matches)) {
     return {};
   }
-  // Consume the baseline before starting Devin, including on failure or BLOCK.
+  // Consume the baseline before starting the reviewer, including on failure or BLOCK.
   let start;
   updateState(cwd, ({ config }) => {
     start = config.turns?.find(matches);
@@ -56,8 +56,8 @@ async function handle(input) {
   const activity = { gitOnly: true, baseHead: head === "(no commits)" ? emptyTreeId(cwd) : head };
   const prompt = buildReviewGatePrompt(root, {
     host: "Codex",
-    setupCommand: "$codex-devin:review setup",
-    statusCommand: "$codex-devin:review status",
+    setupCommand: backend.commandPrefix + "setup",
+    statusCommand: backend.commandPrefix + "status",
     lastResponse: input.last_assistant_message,
     evidence: buildTurnEvidence(cwd, activity)
   });
@@ -72,9 +72,9 @@ async function handle(input) {
     trustWorkspace: Boolean(config.trustWorkspace)
   }, { timeoutMs });
   if (!run.ok) {
-    return { systemMessage: `Devin review failed. ${run.error} ${manualHint}` };
+    return { systemMessage: `${backend.displayName} review failed. ${run.error} ${manualHint}` };
   }
-  const verdict = parseReviewGateOutput(run.finalMessage, { name: "Devin", manualHint });
+  const verdict = parseReviewGateOutput(run.finalMessage, { name: backend.displayName, manualHint });
   if (!verdict.finding) {
     return verdict.ok ? {} : { systemMessage: verdict.reason };
   }
@@ -87,5 +87,5 @@ async function handle(input) {
 try {
   console.log(JSON.stringify(await handle(JSON.parse(fs.readFileSync(0, "utf8")))));
 } catch (error) {
-  console.log(JSON.stringify({ systemMessage: `Devin review gate failed. ${error.message} ${manualHint}` }));
+  console.log(JSON.stringify({ systemMessage: `${backend.displayName} review gate failed. ${error.message} ${manualHint}` }));
 }

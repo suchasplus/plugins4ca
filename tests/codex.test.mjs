@@ -3,16 +3,18 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 
-import { fakeEnv, git, makeRepo, readLog, REPO_ROOT, runCompanionJson, waitFor } from "./helpers.mjs";
+import { BACKENDS, fakeEnv, git, makeRepo, readLog, REPO_ROOT, runCompanionJson, waitFor } from "./helpers.mjs";
 
-const root = path.join(REPO_ROOT, "plugins", "codex-devin");
+const pluginRoot = (id) => path.join(REPO_ROOT, "plugins", `codex-${id}`);
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 
-function fixture(extra = {}) {
+function fixture(extra = {}, id = "devin") {
+  const root = pluginRoot(id);
   const cwd = makeRepo();
-  const { env, dataDir, log } = fakeEnv("devin", extra);
-  env.CODEX_DEVIN_PLUGIN_DATA = path.join(dataDir, "codex");
+  const { env, dataDir, log } = fakeEnv(id, extra);
+  env[`CODEX_${id.toUpperCase()}_PLUGIN_DATA`] = path.join(dataDir, "codex");
   env.XDG_CONFIG_HOME = path.join(dataDir, "config");
   const run = (file, args, input) => spawnSync(process.execPath, [path.join(root, "scripts", file), ...args], {
     cwd, env, input, encoding: "utf8", timeout: 30000
@@ -44,22 +46,35 @@ function assertReadOnly({ argv, files }) {
   }
 }
 
-test("Codex marketplace installs a self-contained review skill and both hooks", () => {
-  const catalog = readJson(path.join(REPO_ROOT, ".agents", "plugins", "marketplace.json"));
-  const entry = catalog.plugins.find((item) => item.name === "codex-devin");
-  assert.equal(path.resolve(REPO_ROOT, entry.source.path), root);
-  const manifest = readJson(path.join(root, "plugin.json"));
-  assert.equal(manifest.name, entry.name);
-  assert.equal(manifest.version, readJson(path.join(REPO_ROOT, "package.json")).version);
-  const skill = path.join(root, "skills", "review");
-  assert.match(fs.readFileSync(path.join(skill, "SKILL.md"), "utf8"), /^---\nname: review\n/);
-  assert.ok(fs.existsSync(path.resolve(skill, "../../scripts/companion.mjs")));
-  const { hooks } = readJson(path.resolve(root, manifest.extensions["com.openai"].hooks));
-  for (const event of ["UserPromptSubmit", "Stop"]) {
-    assert.equal(hooks[event][0].hooks[0].command, 'node "${PLUGIN_ROOT}/scripts/review-hook.mjs"');
-  }
-  assert.ok(!fs.existsSync(path.join(root, "scripts/lib/claude-transfer.mjs")));
-});
+for (const id of BACKENDS) {
+  test(`codex-${id} installs a self-contained review skill and both hooks`, async () => {
+    const root = pluginRoot(id);
+    const { default: adapter } = await import(pathToFileURL(path.join(root, "scripts/lib/backend.mjs")));
+    assert.equal(adapter.dataDir({ XDG_STATE_HOME: "/state" }), path.join("/state", `codex-${id}`));
+    assert.equal(adapter.dataDir({ [`CODEX_${id.toUpperCase()}_PLUGIN_DATA`]: "/custom" }), "/custom");
+    assert.throws(() => adapter.buildRun({ write: true }), /cannot run write tasks/);
+    const catalog = readJson(path.join(REPO_ROOT, ".agents", "plugins", "marketplace.json"));
+    const entry = catalog.plugins.find((item) => item.name === `codex-${id}`);
+    assert.equal(path.resolve(REPO_ROOT, entry.source.path), root);
+    const manifest = readJson(path.join(root, "plugin.json"));
+    assert.equal(manifest.name, entry.name);
+    assert.equal(manifest.version, readJson(path.join(REPO_ROOT, "package.json")).version);
+    const skill = path.join(root, "skills", "review");
+    assert.match(fs.readFileSync(path.join(skill, "SKILL.md"), "utf8"), /^---\nname: review\n/);
+    const prefix = `$codex-${id}:review`;
+    assert.ok(fs.readFileSync(path.join(skill, "SKILL.md"), "utf8").includes(prefix));
+    assert.ok(fs.readFileSync(path.join(skill, "agents/openai.yaml"), "utf8").includes(prefix));
+    assert.ok(manifest.extensions["com.openai"].interface.defaultPrompt.every(text => text.includes(prefix)));
+    assert.ok(fs.existsSync(path.resolve(skill, "../../scripts/companion.mjs")));
+    assert.deepEqual(fs.readdirSync(path.join(root, "scripts/lib/backends")).sort(), [`${id}.mjs`, "common.mjs"].sort());
+    assert.equal(fs.existsSync(path.join(root, "scripts/lib/pi-read-guard.mjs")), id === "pi");
+    const { hooks } = readJson(path.resolve(root, manifest.extensions["com.openai"].hooks));
+    for (const event of ["UserPromptSubmit", "Stop"]) {
+      assert.equal(hooks[event][0].hooks[0].command, 'node "${PLUGIN_ROOT}/scripts/review-hook.mjs"');
+    }
+    assert.ok(!fs.existsSync(path.join(root, "scripts/lib/claude-transfer.mjs")));
+  });
+}
 
 test("Codex runs Devin on the Git changes and leaves implementation to Codex", () => {
   const { json, command, cwd, log } = fixture();
@@ -219,4 +234,83 @@ test("Codex gate reports failures without requesting repeated turns", () => {
   assert.match(change().systemMessage, /model unavailable/);
   json("setup", "--disable-review-gate");
   assert.deepEqual(change(), {});
+});
+
+function checkReviewer(call, id) {
+  const { argv, files } = call;
+  const value = (flag) => argv[argv.indexOf(flag) + 1];
+  assert.equal(call.kind, id);
+  if (id === "pi") {
+    assert.equal(value("--tools"), "read,grep,find,ls");
+    assert.ok(argv.includes("--no-extensions") && argv.includes("--no-mcp") && argv.includes("--no-session"));
+    assert.equal(value("-e"), path.join(pluginRoot(id), "scripts/lib/pi-read-guard.mjs"));
+    assert.ok(JSON.parse(call.readRoots).some(root => fs.realpathSync(root) === fs.realpathSync(call.cwd)));
+  } else {
+    assert.equal(value("--mode"), "plan");
+    assert.ok(!argv.includes("--dangerously-skip-permissions") && !argv.includes("--disable-slash-commands"));
+    const permissions = files["--settings"].permissions;
+    assert.deepEqual(Object.keys(permissions), ["deny"]);
+    assert.ok(permissions.deny.includes("command(*)") && permissions.deny.includes("write_file(*)"));
+  }
+}
+
+for (const id of ["pi", "agy"]) {
+  test(`codex-${id} reviews read-only and exposes only supported options`, () => {
+    const { command, json, log, cwd, env } = fixture({}, id);
+    const setup = json("setup");
+    assert.equal(setup.ready, true);
+    assert.equal(setup.reviewGateEnabled, false);
+    assert.ok(setup.nextSteps[0].includes(`$codex-${id}:review setup`));
+    assert.ok(!("noWeb" in setup || "workspaceTrusted" in setup));
+    const help = command("help").stdout;
+    assert.match(help, /--effort/);
+    assert.doesNotMatch(help, /--no-web|--trust-workspace/);
+    for (const args of [["review", "--write"], ["task"], ["transfer"], ["review", "--effort", "invalid"],
+      ["review", "--no-web"], ["setup", "--web"], ["setup", "--trust-workspace"]]) {
+      assert.notEqual(command(...args).status, 0, args.join(" "));
+    }
+    const result = json("review", "--model", "fast", "--effort", "high", "--", "check transfers");
+    assert.equal(result.result.findings[0].file, "bank.py");
+    const calls = readLog(log);
+    assert.equal(calls.length, 1);
+    const [call] = calls;
+    checkReviewer(call, id);
+    assert.match(call.input, /check transfers/);
+    assert.match(call.input, /other.balance/);
+    assert.equal(call.argv[call.argv.indexOf("--model") + 1], "fast");
+    assert.equal(call.argv[call.argv.indexOf(id === "pi" ? "--thinking" : "--effort") + 1], "high");
+    assert.equal(call.argv.includes("--json-schema"), id === "agy");
+    assert.equal(runCompanionJson(id, ["status"], { env, cwd }).json.latestFinished, null);
+  });
+
+  test(`codex-${id} tracks background adversarial reviews and uses its own gate`, () => {
+    const { command, json, hook, env, cwd, log } = fixture({}, id);
+    const { jobId } = json("adversarial-review", "--background", "--effort", "low");
+    const { job } = json("status", jobId, "--wait", "--timeout-ms", "15000", "--poll-interval-ms", "100");
+    assert.equal(job.status, "completed");
+    assert.match(command("result", jobId).stdout, /bank.py:13-15/);
+    env.FAKE_RESPONSES = '["BLOCK: incorrect transfer"]';
+    json("setup", "--enable-review-gate");
+    assert.equal(runCompanionJson(id, ["setup"], { env, cwd }).json.reviewGateEnabled, false);
+    hook("UserPromptSubmit");
+    fs.appendFileSync(path.join(cwd, "bank.py"), "# gate test\n");
+    const stop = hook("Stop");
+    assert.equal(stop.decision, "block");
+    assert.match(stop.reason, id === "pi" ? /Pi stop-time/ : /Antigravity stop-time/);
+    assert.deepEqual(hook("Stop"), {});
+    const calls = readLog(log);
+    assert.equal(calls.length, 2);
+    for (const call of calls) checkReviewer(call, id);
+    assert.match(calls[0].input, /adversarial software review/);
+    assert.ok(calls[1].input.includes(`$codex-${id}:review setup`));
+    assert.match(calls[1].input, /gate test/);
+  });
+}
+
+test("codex-agy treats missing quota as inconclusive, without recommending a new login", () => {
+  const { json } = fixture({ FAKE_MODE: "no-quota-summary" }, "agy");
+  const setup = json("setup");
+  assert.equal(setup.auth.loggedIn, null);
+  assert.match(setup.nextSteps[0], /small review/);
+  assert.equal(json("review").result.findings[0].file, "bank.py");
 });

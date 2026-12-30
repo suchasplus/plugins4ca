@@ -1,0 +1,26 @@
+Copyright 2026 OpenAI
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+---
+
+plugin4review
+This product is derived from openai/codex-plugin-cc (Apache-2.0,
+https://github.com/openai/codex-plugin-cc). The shared runtime in core/
+(git context collection, job state, job control, rendering, hooks, prompts
+and command templates) is adapted from that project; the Codex app-server
+runtime was replaced with per-CLI adapters for pi, Antigravity (agy) and Devin.
+
+Design notes were informed by reading azixxxxx/gemini-plugin-cc (agy
+stream-json protocol), yanyun0095-dev/pi-plugin-cc and
+TheOnlyFusionCube/devin-plugin-cc. No code was copied from those projects.

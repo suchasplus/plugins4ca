@@ -1,4 +1,4 @@
 interface:
-  display_name: "Devin Review"
-  short_description: "Review Codex changes with the local Devin CLI"
-  default_prompt: "Use $codex-devin:review to check my current changes for regressions."
+  display_name: "{{NAME}} Review"
+  short_description: "Review Codex changes with the local {{NAME}} CLI"
+  default_prompt: "Use ${{PLUGIN}}:review to check my current changes for regressions."
