@@ -1,9 +1,8 @@
 import backend from "./backend.mjs";
-import { ccPluginName } from "./backends/common.mjs";
 
 const ID = backend.id;
 const NAME = backend.displayName;
-const COMMAND = backend.commandPrefix ?? `/${ccPluginName(ID)}:`;
+const COMMAND = backend.commandPrefix ?? `/${ID}:`;
 
 function severityRank(severity) {
   switch (severity) {

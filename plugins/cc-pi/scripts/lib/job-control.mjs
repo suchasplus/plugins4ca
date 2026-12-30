@@ -1,12 +1,11 @@
 import fs from "node:fs";
 
 import backend from "./backend.mjs";
-import { ccPluginName } from "./backends/common.mjs";
 import { getConfig, listJobs, readJobFile, resolveJobFile } from "./state.mjs";
 import { SESSION_ID_ENV } from "./tracked-jobs.mjs";
 import { resolveWorkspaceRoot } from "./workspace.mjs";
 
-const COMMAND = backend.commandPrefix ?? `/${ccPluginName(backend.id)}:`;
+const COMMAND = backend.commandPrefix ?? `/${backend.id}:`;
 
 export const DEFAULT_MAX_STATUS_JOBS = 8;
 export const DEFAULT_MAX_PROGRESS_LINES = 4;

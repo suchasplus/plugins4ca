@@ -36,9 +36,10 @@ test("plugin data dir ignores CLAUDE_PLUGIN_DATA that belongs to another plugin"
   assert.equal(state.OWN_PLUGIN_DATA_ENV, "PI_PLUGIN_DATA");
   assert.equal(state.resolvePluginDataDir({ PI_PLUGIN_DATA: "/own" }), "/own");
   assert.equal(state.resolvePluginDataDir({ CLAUDE_PLUGIN_DATA: "/x/data/grok-build-xai" }), null);
-  assert.equal(state.resolvePluginDataDir({ CLAUDE_PLUGIN_DATA: "/x/data/cc-pi-plugin4review" }), "/x/data/cc-pi-plugin4review");
-  // The pre-rename plugin's data dir belongs to another (old) plugin now.
-  assert.equal(state.resolvePluginDataDir({ CLAUDE_PLUGIN_DATA: "/x/data/pi-plugin4review" }), null);
+  assert.equal(state.resolvePluginDataDir({ CLAUDE_PLUGIN_DATA: "/x/data/pi-plugin4review" }), "/x/data/pi-plugin4review");
+  for (const other of ["cc-pi-plugin4review", "pi-agy-plugin4review", "pi-other", "agy-plugin4review"]) {
+    assert.equal(state.resolvePluginDataDir({ CLAUDE_PLUGIN_DATA: `/x/data/${other}` }), null);
+  }
   assert.equal(state.resolvePluginDataDir({}), null);
   withEnv({ PI_PLUGIN_DATA: undefined, CLAUDE_PLUGIN_DATA: "/x/data/codex-openai" }, () => {
     assert.ok(state.resolveStateDir(makeRepo()).includes("pi-companion"));
@@ -118,23 +119,22 @@ test("build output is current and every template placeholder is resolved", () =>
   const check = spawnSync(process.execPath, [path.join(REPO_ROOT, "scripts", "build.mjs"), "--check"], { encoding: "utf8" });
   assert.equal(check.status, 0, check.stderr);
   const marketplace = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, ".claude-plugin", "marketplace.json"), "utf8"));
-  assert.deepEqual(marketplace.plugins.map((p) => p.name), BACKENDS.map((id) => `cc-${id}`));
+  assert.deepEqual(marketplace.plugins.map((p) => p.name), BACKENDS);
   assert.deepEqual(marketplace.plugins.map((p) => p.source), BACKENDS.map((id) => `./plugins/cc-${id}`));
   for (const id of BACKENDS) {
     const root = path.join(REPO_ROOT, "plugins", `cc-${id}`);
     const manifest = JSON.parse(fs.readFileSync(path.join(root, ".claude-plugin", "plugin.json"), "utf8"));
-    assert.equal(manifest.name, `cc-${id}`);
-    // Every slash command and subagent reference uses the plugin's cc- namespace.
-    for (const file of fs.readdirSync(path.join(root, "commands"))) {
-      const text = fs.readFileSync(path.join(root, "commands", file), "utf8");
-      assert.doesNotMatch(text, new RegExp(`(^|[\\s\`"(])/?${id}:`, "m"), `${id}/commands/${file} uses the old namespace`);
-    }
+    assert.equal(manifest.name, id);
+    const rescue = fs.readFileSync(path.join(root, "commands", "rescue.md"), "utf8");
+    assert.ok(rescue.includes(`subagent_type: "${id}:${id}-rescue"`));
+    assert.ok(rescue.includes(`/${id}:setup`));
     JSON.parse(fs.readFileSync(path.join(root, "hooks", "hooks.json"), "utf8"));
     for (const dir of ["commands", "agents", "skills"]) {
       const files = fs.readdirSync(path.join(root, dir), { recursive: true }).filter((f) => f.endsWith(".md"));
       for (const file of files) {
         const text = fs.readFileSync(path.join(root, dir, file), "utf8");
         assert.ok(!/\{\{[A-Z_]+\}\}/.test(text), `${id}/${dir}/${file} has an unresolved placeholder`);
+        assert.doesNotMatch(text, /cc-(pi|agy|devin):/);
         assert.ok(!/codex/i.test(text), `${id}/${dir}/${file} still mentions codex`);
       }
     }

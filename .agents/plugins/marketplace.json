@@ -5,7 +5,7 @@
   },
   "plugins": [
     {
-      "name": "codex-pi",
+      "name": "pi",
       "source": {
         "source": "local",
         "path": "./plugins/codex-pi"
@@ -17,7 +17,7 @@
       "category": "Developer Tools"
     },
     {
-      "name": "codex-agy",
+      "name": "agy",
       "source": {
         "source": "local",
         "path": "./plugins/codex-agy"
@@ -29,7 +29,7 @@
       "category": "Developer Tools"
     },
     {
-      "name": "codex-devin",
+      "name": "devin",
       "source": {
         "source": "local",
         "path": "./plugins/codex-devin"

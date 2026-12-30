@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 
 import backend from "./backend.mjs";
-import { ccPluginName } from "./backends/common.mjs";
 import { resolveWorkspaceRoot } from "./workspace.mjs";
 
 const STATE_VERSION = 1;
@@ -42,7 +41,7 @@ export function resolvePluginDataDir(env = process.env) {
     return own.trim();
   }
   const shared = env[CLAUDE_PLUGIN_DATA_ENV];
-  if (shared && path.basename(shared.trim()).startsWith(`${ccPluginName(backend.id)}-`)) {
+  if (shared && path.basename(shared.trim()) === `${backend.id}-plugin4review`) {
     return shared.trim();
   }
   return null;

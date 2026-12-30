@@ -1,4 +1,4 @@
 interface:
   display_name: "Pi Review"
   short_description: "Review Codex changes with the local Pi CLI"
-  default_prompt: "Use $codex-pi:review to check my current changes for regressions."
+  default_prompt: "Use $pi:review to check my current changes for regressions."

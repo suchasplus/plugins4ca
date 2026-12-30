@@ -11,8 +11,6 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { ccPluginName } from "../core/lib/backends/common.mjs";
-
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CORE = path.join(REPO_ROOT, "core");
 export const BACKEND_IDS = ["pi", "agy", "devin"];
@@ -49,7 +47,7 @@ export function templateVars(adapter, version) {
   const efforts = adapter.effortValues;
   return {
     ID: adapter.id,
-    PLUGIN: ccPluginName(adapter.id),
+    PLUGIN: adapter.id,
     NAME: adapter.displayName,
     BINARY: adapter.defaultBinary,
     VERSION: version,
@@ -82,16 +80,22 @@ function copyRuntime(id, out, exclude = new Set()) {
   }
 }
 
-function codexPluginName(id) {
+// The public plugin name is the backend ID. Only the source directories
+// need a host prefix because both marketplaces live in this repository.
+function ccPluginDir(id) {
+  return `cc-${id}`;
+}
+
+function codexPluginDir(id) {
   return `codex-${id}`;
 }
 
 function buildCodexPlugin({ id, adapter }, outRoot, version) {
-  const out = path.join(outRoot, codexPluginName(id));
+  const out = path.join(outRoot, codexPluginDir(id));
   const shared = templateVars(adapter, version);
   const vars = {
     ...shared,
-    PLUGIN: codexPluginName(id),
+    CODEX_DATA_DIR: codexPluginDir(id),
     REVIEWER: id === "agy" ? "Antigravity (agy)" : adapter.displayName,
     WEB_OPTION: id === "devin" ? "[--no-web] " : "",
     WEB_SETUP: id === "devin" ? " [--no-web|--web]" : "",
@@ -125,8 +129,8 @@ function buildCodexMarketplace() {
     name: "plugin4review",
     interface: { displayName: "plugin4review" },
     plugins: BACKEND_IDS.map((id) => ({
-      name: codexPluginName(id),
-      source: { source: "local", path: `./plugins/${codexPluginName(id)}` },
+      name: id,
+      source: { source: "local", path: `./plugins/${codexPluginDir(id)}` },
       policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
       category: "Developer Tools"
     }))
@@ -135,7 +139,7 @@ function buildCodexMarketplace() {
 
 export async function buildPlugin(id, outRoot, version) {
   const adapter = (await import(pathToFileURL(path.join(CORE, "lib", "backends", `${id}.mjs`)).href)).default;
-  const out = path.join(outRoot, ccPluginName(id));
+  const out = path.join(outRoot, ccPluginDir(id));
   const vars = templateVars(adapter, version);
   fs.rmSync(out, { recursive: true, force: true });
 
@@ -234,11 +238,11 @@ export function buildMarketplace(plugins, version) {
       version
     },
     plugins: plugins.map(({ id, adapter }) => ({
-      name: ccPluginName(id),
+      name: id,
       description: `Use ${adapter.displayName} (${adapter.defaultBinary} CLI) from Claude Code to review code or delegate tasks.`,
       version,
       author: { name: "plugin4review" },
-      source: `./plugins/${ccPluginName(id)}`
+      source: `./plugins/${ccPluginDir(id)}`
     }))
   };
 }
@@ -292,10 +296,10 @@ async function main() {
   const marketplace = `${JSON.stringify(buildMarketplace(built, version), null, 2)}\n`;
   const marketplacePath = path.join(REPO_ROOT, ".claude-plugin", "marketplace.json");
 
-  const pluginNames = BACKEND_IDS.flatMap((id) => [codexPluginName(id), ccPluginName(id)]);
+  const pluginDirs = BACKEND_IDS.flatMap((id) => [codexPluginDir(id), ccPluginDir(id)]);
   if (check) {
     const problems = [
-      ...pluginNames.flatMap((name) =>
+      ...pluginDirs.flatMap((name) =>
         diffTrees(path.join(outRoot, name), path.join(REPO_ROOT, "plugins", name)).map((line) => `plugins/${name}: ${line}`)
       ),
       ...PI_PACKAGE_IDS.flatMap((id) =>
@@ -322,7 +326,7 @@ async function main() {
   fs.writeFileSync(marketplacePath, marketplace, "utf8");
   fs.mkdirSync(path.dirname(codexMarketplacePath), { recursive: true });
   fs.writeFileSync(codexMarketplacePath, codexMarketplace, "utf8");
-  const names = [...pluginNames.map((name) => `plugins/${name}`), ...PI_PACKAGE_IDS.map((id) => `pi-packages/${piPackageName(id)}`)];
+  const names = [...pluginDirs.map((name) => `plugins/${name}`), ...PI_PACKAGE_IDS.map((id) => `pi-packages/${piPackageName(id)}`)];
   process.stdout.write(`Built ${names.join(", ")} (v${version}).\n`);
 }
 

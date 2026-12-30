@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import adapter from "./backends/devin.mjs";
 
-const commandPrefix = "$codex-devin:review ";
+const commandPrefix = "$devin:review ";
 
 export default {
   ...adapter,

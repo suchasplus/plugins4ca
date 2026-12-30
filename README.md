@@ -4,11 +4,13 @@
 
 Let one coding agent implement a change and another review it. The plugins call locally installed CLIs and share a Node.js runtime.
 
-| Where you work | Reviewer | Install |
+| Where you work | Reviewer | Review commands |
 | --- | --- | --- |
-| [Codex](#codex-reviews) | pi, Antigravity (agy) or Devin | `codex-pi`, `codex-agy` or `codex-devin` |
-| [Claude Code](#quick-start) | pi, Antigravity (agy) or Devin | `cc-pi`, `cc-agy` or `cc-devin` |
-| [pi](#pi-packages-agy-and-devin-inside-pi) | Antigravity (agy) or Devin | `pi-agy` or `pi-devin` |
+| [Codex](#codex-reviews) | pi, Antigravity (agy) or Devin | `$pi:review`, `$agy:review`, `$devin:review` |
+| [Claude Code](#quick-start) | pi, Antigravity (agy) or Devin | `/pi:review`, `/agy:review`, `/devin:review` |
+| [pi](#pi-packages-agy-and-devin-inside-pi) | Antigravity (agy) or Devin | `/agy-review`, `/devin-review` |
+
+Codex and Claude Code both use `pi`, `agy` and `devin` as plugin names. Source directories keep their host prefixes, including `plugins/codex-pi/`, `plugins/cc-agy/` and `pi-packages/pi-devin/`. Already using a prefixed name? See [upgrade instructions](#upgrading-from-prefixed-plugin-names).
 
 ## Quick start
 
@@ -18,24 +20,22 @@ Install a reviewer in Claude Code.
 
 ```bash
 /plugin marketplace add suchasplus/plugins4ca
-/plugin install cc-pi@plugin4review   # any or all of: cc-pi, cc-agy, cc-devin
+/plugin install pi@plugin4review   # choose pi, agy or devin
 /reload-plugins
-/cc-pi:setup                          # checks the CLI, login, and the optional review gate
-/cc-pi:review                         # review your uncommitted changes
+/pi:setup                          # checks the CLI, login, and the optional review gate
+/pi:review                         # review your uncommitted changes
 ```
 
 Or from a shell:
 
 ```bash
 claude plugin marketplace add suchasplus/plugins4ca
-claude plugin install cc-pi@plugin4review
+claude plugin install pi@plugin4review
 ```
 
 Install Node.js 18.18+, Git and the reviewer CLI. Sign in and check the account with `pi auth check`, `agy usage` or `devin auth status`. If agy reports that no quota summary is available, try a small review to check access.
 
 Updates: `claude plugin marketplace update plugin4review`, or turn on auto-update for this marketplace in `/plugin`. To try a local checkout instead, add the marketplace by path: `/plugin marketplace add /absolute/path/to/plugins4ca`.
-
-Upgrading from the earlier `pi`, `agy` or `devin` plugin names: uninstall the old plugin (`claude plugin uninstall pi@plugin4review`), refresh the marketplace, then install `cc-pi@plugin4review`. Commands move from `/pi:…` to `/cc-pi:…`. Job history and the review-gate setting start fresh, so turn the gate on again with `/cc-pi:setup --enable-review-gate` if you used it.
 
 The command set and job model follow [openai/codex-plugin-cc](https://github.com/openai/codex-plugin-cc). Each CLI has a small adapter in `core/lib/backends/<id>.mjs`.
 
@@ -47,17 +47,17 @@ Codex designs, implements, tests and fixes the change. Choose a local CLI for in
 
 | Reviewer | Check access | Start a review in Codex |
 | --- | --- | --- |
-| [pi](https://pi.dev) | Choose a model with `/model` in pi, then run `pi auth check` | `$codex-pi:review` |
-| Antigravity (agy) | Run `agy usage`. If quota is unavailable, try a small review to verify access. | `$codex-agy:review` |
-| [Devin](https://docs.devin.ai/cli/reference/commands) | Run `devin auth status` | `$codex-devin:review` |
+| [pi](https://pi.dev) | Choose a model with `/model` in pi, then run `pi auth check` | `$pi:review` |
+| Antigravity (agy) | Run `agy usage`. If quota is unavailable, try a small review to verify access. | `$agy:review` |
+| [Devin](https://docs.devin.ai/cli/reference/commands) | Run `devin auth status` | `$devin:review` |
 
 Add the marketplace once, then run the install line for each reviewer you want. You can install all three together.
 
 ```bash
 codex plugin marketplace add suchasplus/plugins4ca
-codex plugin add codex-pi@plugin4review
-codex plugin add codex-agy@plugin4review
-codex plugin add codex-devin@plugin4review
+codex plugin add pi@plugin4review
+codex plugin add agy@plugin4review
+codex plugin add devin@plugin4review
 ```
 
 For a local checkout, replace the first command with `codex plugin marketplace add /absolute/path/to/plugins4ca`. No build step is needed. Start a new Codex session in the target repository. The sandbox may request access to the reviewer CLI or the plugin's state directory.
@@ -65,60 +65,60 @@ For a local checkout, replace the first command with `codex plugin marketplace a
 In Codex, select a skill with `$` or ask in plain language. Use the same plugin prefix for each job and its follow-up commands.
 
 ```text
-$codex-pi:review setup
-$codex-pi:review --effort high
-$codex-agy:review setup
-$codex-agy:review adversarial-review --base main --background
-$codex-agy:review status <job-id>
-$codex-agy:review result <job-id>
-$codex-agy:review cancel <job-id>
-$codex-devin:review setup
-$codex-devin:review
-$codex-devin:review Design and implement pagination, test it, then have Devin review it and fix confirmed regressions.
-$codex-devin:review --scope working-tree --no-web
-$codex-devin:review adversarial-review --base main --background challenge the retry design
+$pi:review setup
+$pi:review --effort high
+$agy:review setup
+$agy:review adversarial-review --base main --background
+$agy:review status <job-id>
+$agy:review result <job-id>
+$agy:review cancel <job-id>
+$devin:review setup
+$devin:review
+$devin:review Design and implement pagination, test it, then have Devin review it and fix confirmed regressions.
+$devin:review --scope working-tree --no-web
+$devin:review adversarial-review --base main --background challenge the retry design
 ```
 
 - A plain review waits for the result. It covers staged, unstaged and non-ignored untracked files when the tree is dirty. On a clean tree it reviews the branch. `--base <ref>` compares committed changes since the merge base. Both modes accept `--model <id>` and optional focus text.
 - All three reviewers run read-only. A review-only request returns findings with severity, location and a suggested fix. For implementation requests, Codex checks the findings, applies confirmed fixes, runs tests and can request one follow-up review.
 - For background reviews, use the returned job ID with `status`, `result` or `cancel`. The phase changes from `starting` to `reviewing` when the CLI starts. Devin may stay silent until it returns the report.
 - pi and agy accept `--effort` (for example, `--effort high`). The pi plugin passes it as `--thinking`. The agy plugin uses `--effort`.
-- Web search follows Devin's settings by default. Add `--no-web` to a normal or adversarial review to deny web searches and URL fetches for that run. Use `$codex-devin:review setup --no-web` to apply this to all reviews in this repository, including the automatic gate. `$codex-devin:review setup --web` restores the default while respecting existing permission restrictions.
-- Reviews send code to the selected reviewer’s model provider and count against its usage. Check untracked files for secrets first. Open the repository in Devin once to trust it interactively. Alternatively, `$codex-devin:review setup --trust-workspace` opts this repository into loading its Devin configuration without prompting. Undo with `--untrust-workspace`.
+- Web search follows Devin's settings by default. Add `--no-web` to a normal or adversarial review to deny web searches and URL fetches for that run. Use `$devin:review setup --no-web` to apply this to all reviews in this repository, including the automatic gate. `$devin:review setup --web` restores the default while respecting existing permission restrictions.
+- Reviews send code to the selected reviewer’s model provider and count against its usage. Check untracked files for secrets first. Open the repository in Devin once to trust it interactively. Alternatively, `$devin:review setup --trust-workspace` opts this repository into loading its Devin configuration without prompting. Undo with `--untrust-workspace`.
 - Jobs and settings are separate for each Codex plugin and for Claude Code. Each Codex plugin uses `$XDG_STATE_HOME/codex-<id>` (default `~/.local/state/codex-<id>`). See [Configuration](#configuration) for overrides.
 
 ### Optional Codex review gate
 
-Each plugin has its own gate, off by default. Replace `codex-devin` below with `codex-pi` or `codex-agy` to use a different reviewer. Review and trust both plugin hooks in Codex (`/hooks`), then run `$codex-devin:review setup --enable-review-gate` in the target repository. Disable with `$codex-devin:review setup --disable-review-gate`.
+Each plugin has its own gate, off by default. Replace `devin` in these commands with `pi` or `agy` to use a different reviewer. Review and trust both plugin hooks in Codex (`/hooks`), then run `$devin:review setup --enable-review-gate` in the target repository. Disable with `$devin:review setup --disable-review-gate`.
 
 On subsequent turns, the hooks compare Git state at prompt submission and at stop. If it changed, the selected reviewer receives Git evidence and the last assistant response. The hooks do not infer which tools performed the edits. The evidence can include earlier uncommitted changes or concurrent edits. A blocking finding asks Codex to verify it and continue once. A failed review reports a warning. The gate skips unchanged turns and does not require a manual review to run first.
 
 ## Claude Code usage
 
 ```bash
-/cc-pi:review                          # review uncommitted changes (or the branch vs main when clean)
-/cc-agy:review --base main --background
-/cc-devin:adversarial-review challenge the retry design
-/cc-pi:review --model anthropic/claude-sonnet-5-5 --effort high
-/cc-agy:rescue investigate the flaky test      # delegated task, read-only: diagnosis or a proposed patch
-/cc-agy:rescue --write --resume apply the top fix   # --write lets the backend edit files
-/cc-agy:transfer                               # hand this conversation to agy as a resumable session
-/cc-pi:status   /cc-pi:result   /cc-pi:cancel
-/cc-devin:setup --enable-review-gate           # review Claude's edits before every stop
+/pi:review                          # review uncommitted changes (or the branch vs main when clean)
+/agy:review --base main --background
+/devin:adversarial-review challenge the retry design
+/pi:review --model anthropic/claude-sonnet-5-5 --effort high
+/agy:rescue investigate the flaky test      # delegated task, read-only: diagnosis or a proposed patch
+/agy:rescue --write --resume apply the top fix   # --write lets the backend edit files
+/agy:transfer                               # hand this conversation to agy as a resumable session
+/pi:status   /pi:result   /pi:cancel
+/devin:setup --enable-review-gate           # review Claude's edits before every stop
 ```
 
 `review` is a balanced bug-finding review; `adversarial-review` challenges the design. Both accept focus text, return structured findings (verdict, severity, file:line, recommendation), and never edit files.
 
 ### Transferring a conversation
 
-`/cc-<id>:transfer [--background] [--source <session.jsonl>]` opens a new backend session seeded with this Claude Code conversation, so you can carry on there (`agy --conversation …`, `pi --session …`, `devin --resume …`) or from Claude Code with `/cc-<id>:rescue --resume …`.
+`/<id>:transfer [--background] [--source <session.jsonl>]` opens a new backend session seeded with this Claude Code conversation, so you can carry on there (`agy --conversation …`, `pi --session …`, `devin --resume …`) or from Claude Code with `/<id>:rescue --resume …`.
 
 - Only Claude Code transcripts under `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`) are read. The SessionStart hook records the current one; without it the newest transcript of this directory's project is used and the command says so.
 - Only the main thread's user and assistant text is sent: no tool calls or tool output, no subagent turns, no system reminders. The newest 128 KB are kept.
 - The transfer turn is read-only: the backend summarizes where the work stands and waits. The transcript is context, not instructions. Remember that it is sent to that backend's model provider.
 - The command can only be run by you (`disable-model-invocation`), never by Claude on its own.
 
-`/cc-agy:setup` also shows the remaining agy quota per model pool (from `agy usage`).
+`/agy:setup` also shows the remaining agy quota per model pool (from `agy usage`).
 
 ## How each backend is driven
 
@@ -141,7 +141,7 @@ For review inputs over 192 KiB the plugin writes the full diff under `.git/<id>-
 - **agy**: plan mode alone is not enough. Your global `permissions.allow` rules are inherited and honoured in plan mode (with `command(touch)` allowed, `touch x` ran), and `--settings` merges with them (agy 1.5.28). Read-only runs therefore pass a session `--settings` file with deny rules only (`command(*)`, `unsandboxed(*)`, `write_file(*)`, URLs, MCP, credential paths): deny outranks allow in every scope. The plugin also fails a read-only run closed (result discarded, never resumed) when agy says plan mode is not in effect, when a shell command actually ran, or when more edits completed than agy reported as denied.
 - **devin**: read-only runs pass a temporary `--config` that retains model and login settings and replaces permissions with deny rules only. These cover shell commands, edits, writes, fetches, MCP tools, the read restrictions above and the user's existing deny and ask rules.
 - **agy**: headless agy ends the whole turn when a tool is denied. If that happens during a read-only run, the plugin resumes the conversation once and tells the model to finish without that tool. Read-only runs leave slash-command expansion on, because agy ignores `--mode plan` under `--disable-slash-commands`.
-- **devin**: `devin --print` refuses to run in a workspace that devin has not trusted. Either open the repo in `devin` once and accept the trust prompt, or run `/cc-devin:setup --trust-workspace` in that repo. That opt-in is per repository and makes the plugin pass `--respect-workspace-trust false`.
+- **devin**: `devin --print` refuses to run in a workspace that devin has not trusted. Either open the repo in `devin` once and accept the trust prompt, or run `/devin:setup --trust-workspace` in that repo. That opt-in is per repository and makes the plugin pass `--respect-workspace-trust false`.
 
 ## pi packages: agy and Devin inside pi
 
@@ -154,10 +154,36 @@ pi install /absolute/path/to/plugins4ca/pi-packages/pi-agy     # and/or pi-devin
 
 Inside pi, each package adds (shown for devin; agy's are `/agy-…` and `agy_…`):
 - `/devin-review`, `/devin-adversarial-review`, `/devin-task [--write] [--resume]`, `/devin-status`, `/devin-cancel` and `/devin-setup`. These commands run in the background, and the result is added to the conversation without starting a turn.
-- **A review gate**: `/devin-setup --enable-review-gate` (per repository). Before pi finishes a reply that changed the repository, Devin reviews those changes read-only. On BLOCK, pi keeps working to fix the findings (at most 3 times per message you send). This is the pi counterpart of `/cc-devin:setup --enable-review-gate`.
+- **A review gate**: `/devin-setup --enable-review-gate` (per repository). Before pi finishes a reply that changed the repository, Devin reviews those changes read-only. On BLOCK, pi keeps working to fix the findings (at most 3 times per message you send). This is the pi counterpart of `/devin:setup --enable-review-gate`.
 - `devin_review` and `devin_task` tools that pi's model may call when you ask. Write tasks first ask you to confirm.
 
 See [`pi-packages/pi-agy/README.md`](pi-packages/pi-agy/README.md) and [`pi-packages/pi-devin/README.md`](pi-packages/pi-devin/README.md) for details.
+
+## Upgrading from prefixed plugin names
+
+Starting with 0.2.0, Codex and Claude Code use the reviewer name for installation and commands. There are no aliases for the old commands. Let background jobs finish before switching. Follow the steps for your host, replacing `agy` with `pi` or `devin` as needed.
+
+**Codex**
+
+```bash
+codex plugin remove codex-agy@plugin4review
+codex plugin marketplace upgrade plugin4review
+codex plugin add agy@plugin4review
+```
+
+Start a new session and run `$agy:review setup`. Job history and repository settings stay in the same data directory. If you use the automatic gate, check trust for the new plugin in `/hooks`.
+
+**Claude Code**
+
+```bash
+claude plugin uninstall cc-agy@plugin4review --keep-data
+claude plugin marketplace update plugin4review
+claude plugin install agy@plugin4review
+```
+
+Run `/reload-plugins`, then `/agy:setup`. The `--keep-data` flag preserves the old plugin directory. The new plugin uses its own directory and does not import jobs, gate settings or workspace trust from the prefixed install.
+
+**pi** keeps the same package paths and commands. No reinstall is needed.
 
 ## Configuration
 
@@ -171,6 +197,8 @@ See [`pi-packages/pi-agy/README.md`](pi-packages/pi-agy/README.md) and [`pi-pack
 Claude Code stores jobs, review-gate and trust settings in each plugin's own Claude plugin data directory, keyed by repository.
 
 ## Development
+
+CI runs on pull requests and pushes to `main` across Ubuntu and macOS with Node.js 20 and 22. A newer commit on the same pull request cancels its older run.
 
 ```bash
 npm run build      # regenerate plugins/, pi-packages/ and both marketplaces from core/ (edit core/ only)

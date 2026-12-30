@@ -39,10 +39,10 @@ Argument handling:
 - Do not strip `--wait` or `--background` yourself.
 - Do not weaken the adversarial framing or rewrite the user's focus text.
 - The companion script parses `--wait` and `--background`, but Claude Code's `Bash(..., run_in_background: true)` is what actually detaches the run.
-- `/cc-devin:adversarial-review` uses the same review target selection as `/cc-devin:review`.
+- `/devin:adversarial-review` uses the same review target selection as `/devin:review`.
 - It supports working-tree review, branch review, and `--base <ref>`.
 - It does not support `--scope staged` or `--scope unstaged`.
-- Unlike `/cc-devin:review`, it can still take extra focus text after the flags.
+- Unlike `/devin:review`, it can still take extra focus text after the flags.
 
 Foreground flow:
 - Run:
@@ -63,4 +63,4 @@ Bash({
 })
 ```
 - Do not call `BashOutput` or wait for completion in this turn.
-- After launching the command, tell the user: "Devin adversarial review started in the background. Check `/cc-devin:status` for progress."
+- After launching the command, tell the user: "Devin adversarial review started in the background. Check `/devin:status` for progress."

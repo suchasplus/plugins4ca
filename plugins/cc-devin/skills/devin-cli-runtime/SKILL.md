@@ -6,7 +6,7 @@ user-invocable: false
 
 # Devin Runtime
 
-Use this skill only inside the `cc-devin:devin-rescue` subagent.
+Use this skill only inside the `devin:devin-rescue` subagent.
 
 Primary helper:
 - `node "${CLAUDE_PLUGIN_ROOT}/scripts/companion.mjs" task "<raw arguments>"`
@@ -14,7 +14,7 @@ Primary helper:
 Execution rules:
 - The rescue subagent is a forwarder, not an orchestrator. Its only job is to invoke `task` once and return that stdout unchanged.
 - Prefer the helper over hand-rolled `git`, direct Devin CLI strings, or any other Bash activity.
-- Do not call `setup`, `review`, `adversarial-review`, `status`, `result`, or `cancel` from `cc-devin:devin-rescue`.
+- Do not call `setup`, `review`, `adversarial-review`, `status`, `result`, or `cancel` from `devin:devin-rescue`.
 - Use `task` for every rescue request, including diagnosis, planning, research, and explicit fix requests.
 - You may tighten the request into a clearer, self-contained Devin prompt before the single `task` call.
 - That prompt drafting is the only Claude-side work allowed. Do not inspect the repo, solve the task yourself, or add independent analysis outside the forwarded prompt text.

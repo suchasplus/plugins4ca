@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import adapter from "./backends/pi.mjs";
 
-const commandPrefix = "$codex-pi:review ";
+const commandPrefix = "$pi:review ";
 
 export default {
   ...adapter,

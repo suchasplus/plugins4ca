@@ -36,9 +36,9 @@ Argument handling:
 - Do not strip `--wait` or `--background` yourself.
 - Do not add extra review instructions or rewrite the user's intent.
 - The companion script parses `--wait` and `--background`, but Claude Code's `Bash(..., run_in_background: true)` is what actually detaches the run.
-- `/cc-agy:review` is a balanced bug-finding review. It accepts optional focus text after the flags.
+- `/agy:review` is a balanced bug-finding review. It accepts optional focus text after the flags.
 - It does not support staged-only or unstaged-only review.
-- If the user wants the design and approach challenged rather than a bug hunt, they should use `/cc-agy:adversarial-review`.
+- If the user wants the design and approach challenged rather than a bug hunt, they should use `/agy:adversarial-review`.
 
 Foreground flow:
 - Run:
@@ -59,4 +59,4 @@ Bash({
 })
 ```
 - Do not call `BashOutput` or wait for completion in this turn.
-- After launching the command, tell the user: "Antigravity review started in the background. Check `/cc-agy:status` for progress."
+- After launching the command, tell the user: "Antigravity review started in the background. Check `/agy:status` for progress."

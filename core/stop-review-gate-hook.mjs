@@ -7,7 +7,6 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 import backend from "./lib/backend.mjs";
-import { ccPluginName } from "./lib/backends/common.mjs";
 import { sortJobsNewestFirst } from "./lib/job-control.mjs";
 import { buildReviewGatePrompt, parseReviewGateOutput } from "./lib/review-gate.mjs";
 import { getConfig, listJobs } from "./lib/state.mjs";
@@ -20,7 +19,6 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(SCRIPT_DIR, "..");
 const ID = backend.id;
 const NAME = backend.displayName;
-const PLUGIN = ccPluginName(ID);
 
 function readHookInput() {
   const raw = fs.readFileSync(0, "utf8").trim();
@@ -37,13 +35,13 @@ function logNote(message) {
   }
 }
 
-const MANUAL_HINT = `Run /${PLUGIN}:review --wait manually or bypass the gate.`;
+const MANUAL_HINT = `Run /${ID}:review --wait manually or bypass the gate.`;
 
 export function buildStopReviewPrompt(input = {}, evidence = "") {
   return buildReviewGatePrompt(ROOT_DIR, {
     host: "Claude",
-    setupCommand: `/${PLUGIN}:setup`,
-    statusCommand: `/${PLUGIN}:status`,
+    setupCommand: `/${ID}:setup`,
+    statusCommand: `/${ID}:status`,
     lastResponse: input.last_assistant_message,
     evidence
   });
@@ -99,7 +97,7 @@ function main() {
   const jobs = sortJobsNewestFirst(listJobs(workspaceRoot)).filter((job) => !sessionId || job.sessionId === sessionId);
   const runningJob = jobs.find((job) => job.status === "queued" || job.status === "running");
   const runningNote = runningJob
-    ? `${NAME} job ${runningJob.id} is still running. Check /${PLUGIN}:status and use /${PLUGIN}:cancel ${runningJob.id} if you want to stop it.`
+    ? `${NAME} job ${runningJob.id} is still running. Check /${ID}:status and use /${ID}:cancel ${runningJob.id} if you want to stop it.`
     : null;
 
   if (!config.stopReviewGate) {
@@ -108,7 +106,7 @@ function main() {
   }
   const availability = backend.getAvailability({ cwd });
   if (!availability.available) {
-    logNote(`${NAME} is not set up for the review gate (${availability.detail}). Run /${PLUGIN}:setup.`);
+    logNote(`${NAME} is not set up for the review gate (${availability.detail}). Run /${ID}:setup.`);
     logNote(runningNote);
     return;
   }

@@ -4,8 +4,8 @@ argument-hint: "[--background|--wait] [--write] [--resume|--fresh] [--model <mod
 allowed-tools: Bash(node:*), AskUserQuestion, Agent
 ---
 
-Invoke the `cc-agy:agy-rescue` subagent via the `Agent` tool (`subagent_type: "cc-agy:agy-rescue"`), forwarding the raw user request as the prompt.
-`cc-agy:agy-rescue` is a subagent, not a skill — do not call `Skill(cc-agy:agy-rescue)` (no such skill) or `Skill(cc-agy:rescue)` (that re-enters this command and hangs the session). The command runs inline so the `Agent` tool stays in scope; forked general-purpose subagents do not expose it.
+Invoke the `agy:agy-rescue` subagent via the `Agent` tool (`subagent_type: "agy:agy-rescue"`), forwarding the raw user request as the prompt.
+`agy:agy-rescue` is a subagent, not a skill — do not call `Skill(agy:agy-rescue)` (no such skill) or `Skill(agy:rescue)` (that re-enters this command and hangs the session). The command runs inline so the `Agent` tool stays in scope; forked general-purpose subagents do not expose it.
 The final user-visible response must be Antigravity's output verbatim.
 
 Raw user request:
@@ -13,8 +13,8 @@ $ARGUMENTS
 
 Execution mode:
 
-- If the request includes `--background`, run the `cc-agy:agy-rescue` subagent in the background.
-- If the request includes `--wait`, run the `cc-agy:agy-rescue` subagent in the foreground.
+- If the request includes `--background`, run the `agy:agy-rescue` subagent in the background.
+- If the request includes `--wait`, run the `agy:agy-rescue` subagent in the foreground.
 - If neither flag is present, default to foreground.
 - `--background` and `--wait` are execution flags for Claude Code. Do not forward them to `task`, and do not treat them as part of the natural-language task text.
 - `--model` and `--effort` are runtime-selection flags. Preserve them for the forwarded `task` call, but do not treat them as part of the natural-language task text.
@@ -42,9 +42,9 @@ Operating rules:
 - The subagent is a thin forwarder only. It should use one `Bash` call to invoke `node "${CLAUDE_PLUGIN_ROOT}/scripts/companion.mjs" task ...` and return that command's stdout as-is.
 - Return the Antigravity companion stdout verbatim to the user.
 - Do not paraphrase, summarize, rewrite, or add commentary before or after it.
-- Do not ask the subagent to inspect files, monitor progress, poll `/cc-agy:status`, fetch `/cc-agy:result`, call `/cc-agy:cancel`, summarize output, or do follow-up work of its own.
+- Do not ask the subagent to inspect files, monitor progress, poll `/agy:status`, fetch `/agy:result`, call `/agy:cancel`, summarize output, or do follow-up work of its own.
 - Leave `--effort` unset unless the user explicitly asks for a specific reasoning effort.
 - Leave the model unset unless the user explicitly asks for one (an `agy models` id such as `gemini-4-neon-high` or `claude-sonnet-5-5-high`).
 - Leave `--resume` and `--fresh` in the forwarded request. The subagent handles that routing when it builds the `task` command.
-- If the helper reports that Antigravity is missing or unauthenticated, stop and tell the user to run `/cc-agy:setup`.
+- If the helper reports that Antigravity is missing or unauthenticated, stop and tell the user to run `/agy:setup`.
 - If the user did not supply a request, ask what Antigravity should investigate or fix.
