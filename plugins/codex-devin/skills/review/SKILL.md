@@ -1,6 +1,6 @@
 ---
 name: review
-description: Use when the user asks for an independent review via Devin CLI, asks Codex to implement something and have Devin check it, or wants to configure or manage a Devin review. Skip ordinary code reviews that do not request Devin.
+description: Use when the user asks for an independent review via Devin CLI, asks Codex to implement something and have Devin check it, or wants to configure or manage reviews by Devin. Skip ordinary code reviews that do not request Devin.
 ---
 
 # Devin review from Codex

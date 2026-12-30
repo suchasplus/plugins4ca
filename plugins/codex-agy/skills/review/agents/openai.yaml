@@ -1,0 +1,4 @@
+interface:
+  display_name: "Antigravity Review"
+  short_description: "Review Codex changes with the local Antigravity CLI"
+  default_prompt: "Use $codex-agy:review to check my current changes for regressions."

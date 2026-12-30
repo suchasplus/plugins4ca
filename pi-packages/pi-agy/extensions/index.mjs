@@ -878,8 +878,11 @@ export function createExtension({
         lines.push(`CLI: ${availability.available ? "ok" : "missing"} — ${availability.detail}`);
         if (availability.available) {
           const auth = adapter.getAuthStatus({ cwd: ctx.cwd, env });
-          lines.push(`Login: ${auth.loggedIn ? "ok" : "not ready"} — ${auth.detail}`);
-          if (!auth.loggedIn) {
+          const login = auth.loggedIn === null ? "unverified" : auth.loggedIn ? "ok" : "not ready";
+          lines.push(`Login: ${login} — ${auth.detail}`);
+          if (auth.loggedIn === null) {
+            lines.push("Try a small review to verify access.");
+          } else if (!auth.loggedIn) {
             lines.push(adapter.loginHint.replace("`!", "`"));
           }
         } else {

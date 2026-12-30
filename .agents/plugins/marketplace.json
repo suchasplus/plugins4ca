@@ -5,6 +5,30 @@
   },
   "plugins": [
     {
+      "name": "codex-pi",
+      "source": {
+        "source": "local",
+        "path": "./plugins/codex-pi"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
+      "name": "codex-agy",
+      "source": {
+        "source": "local",
+        "path": "./plugins/codex-agy"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    },
+    {
       "name": "codex-devin",
       "source": {
         "source": "local",

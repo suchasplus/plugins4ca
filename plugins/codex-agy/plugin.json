@@ -1,0 +1,22 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "codex-agy",
+  "version": "0.1.0",
+  "description": "Let Codex implement changes and ask the local Antigravity CLI for an independent read-only code review.",
+  "author": { "name": "plugin4review" },
+  "license": "Apache-2.0",
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/hooks.json",
+      "interface": {
+        "displayName": "Antigravity Review",
+        "shortDescription": "Review Codex changes with Antigravity CLI",
+        "category": "Developer Tools",
+        "defaultPrompt": [
+          "Use $codex-agy:review to review my current changes.",
+          "Use $codex-agy:review to challenge the design of this branch against main."
+        ]
+      }
+    }
+  }
+}

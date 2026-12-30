@@ -138,6 +138,10 @@ if (kind === "pi") {
 // ------------------------------------------------------------------ agy
 if (kind === "agy") {
   if (argv[0] === "usage") {
+    if (mode === "no-quota-summary") {
+      process.stderr.write("Error: no quota summary is available for this account\n");
+      process.exit(1);
+    }
     if (mode === "badauth") {
       process.stderr.write("not signed in\n");
       process.exit(1);

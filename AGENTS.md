@@ -12,7 +12,7 @@
   - `core/pi/extension.mjs` is the pi extension: commands, model tools, background jobs.
   - `core/prompts/`, `core/schemas/` and `core/templates/` hold prompts, the review JSON schema, and the command/agent/skill/hook/manifest templates (`{{PLACEHOLDERS}}`).
 - `plugins/cc-<id>/` is **generated** by `npm run build`; never edit it by hand. The Claude Code plugin for backend `<id>` is named `cc-<id>` (`ccPluginName` in `common.mjs`), so its commands are `/cc-<id>:…`. Claude Code copies each plugin directory on install, so every plugin carries its own copy of the runtime, plus a generated `scripts/lib/backend.mjs` that selects its adapter.
-- `core/codex/` and `core/templates/codex/` supply the review-only Codex host, hooks, skill and manifest. `plugins/codex-devin/` and `.agents/plugins/marketplace.json` are generated. Keep Codex state and trust settings separate from Claude Code.
+- `core/codex/` and `core/templates/codex/` supply the review-only Codex host, hooks, skill and manifest. `plugins/codex-<id>/` for each backend and `.agents/plugins/marketplace.json` are generated. Keep Codex state and trust settings separate from Claude Code.
 - `pi-packages/pi-<id>/` (for each id in `PI_PACKAGE_IDS`: `agy`, `devin`) is a generated pi package: `extensions/index.mjs`, which comes from `core/pi/extension.mjs`, plus `lib/`, prompts and schemas. Never edit it by hand either.
 - `core/lib/review-gate.mjs` holds the stop-time gate's prompt builder and ALLOW/BLOCK parser, shared by the Codex and Claude Code Stop hooks and the pi extension's `agent_before_settle` gate.
 - `.claude-plugin/marketplace.json` is generated too.
@@ -26,7 +26,7 @@
   - `task` is read-only unless the user typed `--write`; the rescue templates must never tell the forwarder to add it.
 - The pi extension runs inside pi's process. It must never register process signal handlers (it passes `forwardSignals: false`), and it cancels through `AbortSignal`. Its results must not start a pi turn (`triggerTurn: false`). The only exception is the opt-in review gate, which continues pi on BLOCK, at most `MAX_GATE_BLOCKS` times per user prompt, and never on a failed review.
 - Tests use `tests/fixtures/fake-cli.mjs` through `<ID>_PLUGIN_BINARY` and must not call a real CLI. Run them with `npm test`; get coverage with `npm run coverage`.
-- State is per plugin: it uses `<ID>_PLUGIN_DATA`, and `CLAUDE_PLUGIN_DATA` only when it names this plugin's own dir. Writes are atomic, and `updateState` takes a cross-process lock.
+- Codex state uses `CODEX_<ID>_PLUGIN_DATA` or `$XDG_STATE_HOME/codex-<id>`. Claude Code state uses `<ID>_PLUGIN_DATA`, and `CLAUDE_PLUGIN_DATA` only when it names this plugin's own dir. Writes are atomic, and `updateState` takes a cross-process lock.
 - Commit messages: English, semantic (`feat:`, `fix:`, `test:` …).
 
 ## Adding a backend

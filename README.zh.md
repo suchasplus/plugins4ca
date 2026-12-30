@@ -6,60 +6,74 @@
 
 | 你使用的工具 | 可选审查工具 | 要安装的插件或包 |
 | --- | --- | --- |
-| [Codex](#在-codex-中使用-devin) | Devin CLI | `codex-devin` |
+| [Codex](#在-codex-中审查代码) | pi、Antigravity（agy）或 Devin | `codex-pi`、`codex-agy` 或 `codex-devin` |
 | [Claude Code](#在-claude-code-中安装插件) | pi、Antigravity（agy）或 Devin | `cc-pi`、`cc-agy` 或 `cc-devin` |
 | [pi](#在-pi-中使用-agy-或-devin) | Antigravity（agy）或 Devin | `pi-agy` 或 `pi-devin` |
 
-## 在 Codex 中使用 Devin
+## 在 Codex 中审查代码
 
-Codex 负责设计、实现和测试，[Devin CLI](https://docs.devin.ai/cli/reference/commands) 负责只读审查。只要求审查时，Codex 会报告问题、严重程度、文件位置和修改建议。如果还要求实现或修复，Codex 会核实问题、修复确认的缺陷、重跑测试，并可再请 Devin 复审一次。
+Codex 负责设计、实现、测试和修复。你可以选择本机的 CLI 独立进行只读审查。仅要求审查时，Codex 会报告问题、严重程度、文件位置和修改建议。要求实现或修复时，Codex 会核实问题、修复确认的缺陷、重跑测试，并可再请同一工具复审一次。
 
 ### 安装
 
-准备好 Git、Node.js 18.18 或更高版本、支持[插件](https://developers.openai.com/plugins/build/plugins)的 Codex CLI 和 Devin CLI。在终端运行以下命令，确认 Devin 已登录后安装插件。
+准备好 Git、Node.js 18.18 或更高版本、支持[插件](https://developers.openai.com/plugins/build/plugins)的 Codex CLI 和要使用的审查工具。
+
+| 审查工具 | 检查账号 | 在 Codex 中发起审查 |
+| --- | --- | --- |
+| [pi](https://pi.dev) | 在 pi 中用 `/model` 选择模型，再运行 `pi auth check` | `$codex-pi:review` |
+| Antigravity（agy） | 运行 `agy usage`。若无法获取额度摘要，可用一次小范围审查确认是否可用。 | `$codex-agy:review` |
+| [Devin](https://docs.devin.ai/cli/reference/commands) | 运行 `devin auth status` | `$codex-devin:review` |
+
+只需添加一次插件市场，再按需执行对应的安装命令。三个插件可以同时安装。
 
 ```bash
-devin auth status
 codex plugin marketplace add suchasplus/plugins4ca
+codex plugin add codex-pi@plugin4review
+codex plugin add codex-agy@plugin4review
 codex plugin add codex-devin@plugin4review
 ```
 
-如果已在本地克隆仓库，可将第二条命令换成 `codex plugin marketplace add /absolute/path/to/plugins4ca`，无需手动构建。安装后，在要审查的项目里启动新的 Codex 会话。沙箱可能会要求你授权访问 Devin CLI 或插件状态目录。
+如果已在本地克隆仓库，可将第一条命令换成 `codex plugin marketplace add /absolute/path/to/plugins4ca`，无需手动构建。安装后，在要审查的项目里启动新的 Codex 会话。沙箱可能会要求你授权访问审查工具或插件状态目录。
 
 ### 发起审查
 
-在 Codex 里输入 `$` 选择技能，或直接用自然语言说明需求。以下每行都是一条独立请求。
+在 Codex 里输入 `$` 选择技能，或直接用自然语言说明需求。以下每行都是一条独立请求。查询或取消任务时，请使用发起审查时的插件前缀。
 
 ```text
+$codex-pi:review setup
+$codex-pi:review --effort high
+$codex-agy:review setup
+$codex-agy:review adversarial-review --base main --background
+$codex-agy:review status <job-id>
+$codex-agy:review result <job-id>
+$codex-agy:review cancel <job-id>
 $codex-devin:review setup
 $codex-devin:review
 $codex-devin:review 设计并实现分页功能，写好测试后让 Devin 审查，再修复确认的问题。
 $codex-devin:review --scope working-tree --no-web
 $codex-devin:review adversarial-review --base main --background 重点检查重试设计
-$codex-devin:review status
-$codex-devin:review result <job-id>
-$codex-devin:review cancel <job-id>
 ```
 
 - **审查范围** 默认优先检查已暂存、未暂存和未被 Git 忽略的未跟踪文件。工作区干净时，自动检测基准分支。`--base main` 只检查从共同祖先到当前 `HEAD` 的提交。如果要同时覆盖已提交和未提交的改动，请分别审查两个范围。
 - **审查模式** 普通审查查找本次变更新引入或加重的问题。`adversarial-review` 侧重质疑设计假设、失败路径和取舍。两种模式都可用 `--model <id>` 选择模型，也可附上关注点。
 - **后台任务** 默认等待审查完成。加上 `--background` 后，用返回的任务 ID 查询状态、查看结果或取消任务。CLI 启动后，阶段从 `starting` 变为 `reviewing`。Devin 可能直到结束才输出报告。
-- **网页搜索** 默认遵循 Devin 的设置。单次审查加 `--no-web` 可禁用网页搜索和 URL 抓取。执行 `$codex-devin:review setup --no-web` 可将此偏好保存到当前仓库，同时作用于手动审查和自动审查。`$codex-devin:review setup --web` 恢复默认行为，保留用户原有的权限限制。
-- **数据与用量** 即使使用 `--no-web`，代码仍会发送给 Devin 配置的模型服务，并计入用量。审查前请检查未跟踪文件是否包含密钥等敏感信息。
-- **工作区信任** 建议先在该仓库运行一次 `devin`，交互确认是否信任项目配置。也可显式执行 `$codex-devin:review setup --trust-workspace`，让插件在这个仓库跳过 Devin 的信任提示并加载项目配置。使用 `--untrust-workspace` 撤销。
-- **本地状态** 任务、结果和仓库设置保存在 `$XDG_STATE_HOME/codex-devin`，默认路径为 `~/.local/state/codex-devin`。可通过 `CODEX_DEVIN_PLUGIN_DATA` 指定目录，确保 Codex 和钩子使用相同的值。Claude Code 的设置与其相互独立。
+- **推理强度** pi 和 agy 均支持 `--effort`，例如 `--effort high`。pi 插件将其转换为 `--thinking`，agy 插件直接传递 `--effort`。
+- **Devin 网页搜索** 默认遵循 Devin 的设置。单次审查加 `--no-web` 可禁用网页搜索和 URL 抓取。执行 `$codex-devin:review setup --no-web` 可将此偏好保存到当前仓库，同时作用于手动审查和自动审查。`$codex-devin:review setup --web` 恢复默认行为，保留用户原有的权限限制。
+- **数据与用量** 代码会发送给所选工具配置的模型服务，并计入用量。Devin 使用 `--no-web` 时也需要调用模型。审查前请检查未跟踪文件是否包含密钥等敏感信息。
+- **Devin 工作区信任** 建议先在该仓库运行一次 `devin`，交互确认是否信任项目配置。也可显式执行 `$codex-devin:review setup --trust-workspace`，让插件在这个仓库跳过 Devin 的信任提示并加载项目配置。使用 `--untrust-workspace` 撤销。
+- **本地状态** 每个插件单独保存任务、结果和仓库设置，与 Claude Code 相互独立。默认使用 `$XDG_STATE_HOME/codex-<id>`，未设置该变量时使用 `~/.local/state/codex-<id>`。可通过[配置](#配置)修改路径。
 
 ### 可选的自动审查
 
-自动审查默认关闭。在 Codex 的 `/hooks` 中检查并信任插件的 `UserPromptSubmit` 和 `Stop` 两个钩子，然后在目标仓库启用。
+三个插件的自动审查默认关闭，分别配置。以下示例中的 `codex-devin` 可换成 `codex-pi` 或 `codex-agy`。在 Codex 的 `/hooks` 中检查并信任插件的 `UserPromptSubmit` 和 `Stop` 两个钩子，然后在目标仓库启用。
 
 ```text
 $codex-devin:review setup --enable-review-gate
 ```
 
-从下一轮开始，钩子会比较提交请求时和本轮结束时的 Git 状态。没有变化就跳过。有变化时，Devin 会收到 Git 变更信息和 Codex 最后一条回复。Git 差异可能包括此前未提交或其他人同时进行的修改，钩子不会猜测是谁用了哪些工具。
+从下一轮开始，钩子会比较提交请求时和本轮结束时的 Git 状态。没有变化就跳过。有变化时，所选审查工具会收到 Git 变更信息和 Codex 最后一条回复。Git 差异可能包括此前未提交或其他人同时进行的修改，钩子不会猜测是谁用了哪些工具。
 
-如果 Devin 发现阻塞问题，Codex 会继续一轮核实并处理。审查失败时只显示警告，避免反复重试。使用 `$codex-devin:review setup --disable-review-gate` 关闭自动审查。
+如果审查工具发现阻塞问题，Codex 会继续一轮核实并处理。审查失败时只显示警告，避免反复重试。使用 `$codex-devin:review setup --disable-review-gate` 关闭自动审查。
 
 ## 在 Claude Code 中安装插件
 
@@ -159,7 +173,7 @@ pi install "$PWD/pi-packages/pi-devin"
 | 环境变量 | 用途 |
 | --- | --- |
 | `PI_PLUGIN_BINARY`、`AGY_PLUGIN_BINARY`、`DEVIN_PLUGIN_BINARY` | 指定未加入 `PATH` 的 CLI 路径 |
-| `CODEX_DEVIN_PLUGIN_DATA` | 覆盖 Codex 命令和钩子共同使用的插件数据目录 |
+| `CODEX_PI_PLUGIN_DATA`、`CODEX_AGY_PLUGIN_DATA`、`CODEX_DEVIN_PLUGIN_DATA` | 覆盖 Codex 命令和钩子共同使用的插件数据目录 |
 | `REVIEW_PLUGIN_TIMEOUT_MS` | 每次运行的超时时间，单位为毫秒，默认 45 分钟。Codex 的 Stop 审查上限为 14 分钟 |
 | `REVIEW_PLUGIN_DEBUG_DIR` | 保存调用参数、原始标准输出和错误输出，可能包含代码片段 |
 

@@ -82,18 +82,38 @@ function copyRuntime(id, out, exclude = new Set()) {
   }
 }
 
-const CODEX_PLUGIN = "codex-devin";
+function codexPluginName(id) {
+  return `codex-${id}`;
+}
 
-function buildCodexPlugin(outRoot, version) {
-  const out = path.join(outRoot, CODEX_PLUGIN);
+function buildCodexPlugin({ id, adapter }, outRoot, version) {
+  const out = path.join(outRoot, codexPluginName(id));
+  const shared = templateVars(adapter, version);
+  const vars = {
+    ...shared,
+    PLUGIN: codexPluginName(id),
+    REVIEWER: id === "agy" ? "Antigravity (agy)" : adapter.displayName,
+    WEB_OPTION: id === "devin" ? "[--no-web] " : "",
+    WEB_SETUP: id === "devin" ? " [--no-web|--web]" : "",
+    REVIEW_HINT: id === "devin"
+      ? "Leave web search at Devin's default unless the user asks to disable it. For a single review without web search, pass `--no-web` before the focus separator and keep it on any follow-up review. For a repository-wide preference including the Stop gate, use `setup --no-web`. Restore the default with `setup --web`. Devin still receives the code for inference."
+      : `Use \`--model\` for ${adapter.modelHint}. ${shared.EFFORT_HINT}`,
+    TRUST_HINT: adapter.supportsWorkspaceTrust
+      ? ` Trusting the workspace lets ${adapter.displayName} load the repository's configuration without its usual trust prompt. Prefer interactive trust in ${adapter.displayName}.`
+      : ""
+  };
   fs.rmSync(out, { recursive: true, force: true });
-  copyRuntime("devin", out, new Set(["claude-transfer.mjs", "pi-read-guard.mjs"]));
+  const exclude = new Set(["claude-transfer.mjs"]);
+  if (id !== "pi") {
+    exclude.add("pi-read-guard.mjs");
+  }
+  copyRuntime(id, out, exclude);
   copyFile(path.join(CORE, "companion.mjs"), path.join(out, "scripts", "companion.mjs"));
-  copyFile(path.join(CORE, "codex", "backend.mjs"), path.join(out, "scripts", "lib", "backend.mjs"));
+  writeRendered(path.join(CORE, "codex", "backend.mjs"), path.join(out, "scripts", "lib", "backend.mjs"), vars);
   copyFile(path.join(CORE, "codex", "review-hook.mjs"), path.join(out, "scripts", "review-hook.mjs"));
   const templates = path.join(CORE, "templates", "codex");
   for (const file of listFiles(templates)) {
-    writeRendered(path.join(templates, file), path.join(out, file), { VERSION: version });
+    writeRendered(path.join(templates, file), path.join(out, file), vars);
   }
   for (const legal of ["LICENSE", "NOTICE"]) {
     copyFile(path.join(REPO_ROOT, legal), path.join(out, legal));
@@ -104,12 +124,12 @@ function buildCodexMarketplace() {
   return {
     name: "plugin4review",
     interface: { displayName: "plugin4review" },
-    plugins: [{
-      name: CODEX_PLUGIN,
-      source: { source: "local", path: `./plugins/${CODEX_PLUGIN}` },
+    plugins: BACKEND_IDS.map((id) => ({
+      name: codexPluginName(id),
+      source: { source: "local", path: `./plugins/${codexPluginName(id)}` },
       policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" },
       category: "Developer Tools"
-    }]
+    }))
   };
 }
 
@@ -260,7 +280,9 @@ async function main() {
   for (const id of BACKEND_IDS) {
     built.push(await buildPlugin(id, outRoot, version));
   }
-  buildCodexPlugin(outRoot, version);
+  for (const plugin of built) {
+    buildCodexPlugin(plugin, outRoot, version);
+  }
   const codexMarketplace = `${JSON.stringify(buildCodexMarketplace(), null, 2)}\n`;
   const codexMarketplacePath = path.join(REPO_ROOT, ".agents", "plugins", "marketplace.json");
   const piOutRoot = check ? path.join(outRoot, "__pi-packages") : path.join(REPO_ROOT, "pi-packages");
@@ -270,11 +292,11 @@ async function main() {
   const marketplace = `${JSON.stringify(buildMarketplace(built, version), null, 2)}\n`;
   const marketplacePath = path.join(REPO_ROOT, ".claude-plugin", "marketplace.json");
 
+  const pluginNames = BACKEND_IDS.flatMap((id) => [codexPluginName(id), ccPluginName(id)]);
   if (check) {
     const problems = [
-      ...diffTrees(path.join(outRoot, CODEX_PLUGIN), path.join(REPO_ROOT, "plugins", CODEX_PLUGIN)).map((line) => `plugins/${CODEX_PLUGIN}: ${line}`),
-      ...BACKEND_IDS.flatMap((id) =>
-        diffTrees(path.join(outRoot, ccPluginName(id)), path.join(REPO_ROOT, "plugins", ccPluginName(id))).map((line) => `plugins/${ccPluginName(id)}: ${line}`)
+      ...pluginNames.flatMap((name) =>
+        diffTrees(path.join(outRoot, name), path.join(REPO_ROOT, "plugins", name)).map((line) => `plugins/${name}: ${line}`)
       ),
       ...PI_PACKAGE_IDS.flatMap((id) =>
         diffTrees(path.join(piOutRoot, piPackageName(id)), path.join(REPO_ROOT, "pi-packages", piPackageName(id))).map((line) => `pi-packages/${piPackageName(id)}: ${line}`)
@@ -300,7 +322,7 @@ async function main() {
   fs.writeFileSync(marketplacePath, marketplace, "utf8");
   fs.mkdirSync(path.dirname(codexMarketplacePath), { recursive: true });
   fs.writeFileSync(codexMarketplacePath, codexMarketplace, "utf8");
-  const names = [`plugins/${CODEX_PLUGIN}`, ...built.map(({ id }) => `plugins/${ccPluginName(id)}`), ...PI_PACKAGE_IDS.map((id) => `pi-packages/${piPackageName(id)}`)];
+  const names = [...pluginNames.map((name) => `plugins/${name}`), ...PI_PACKAGE_IDS.map((id) => `pi-packages/${piPackageName(id)}`)];
   process.stdout.write(`Built ${names.join(", ")} (v${version}).\n`);
 }
 

@@ -66,10 +66,12 @@ const COMMAND = backend.commandPrefix ?? `/${ccPluginName(ID)}:`;
 
 function printUsage() {
   if (backend.reviewOnly) {
+    const trust = backend.supportsWorkspaceTrust ? " [--trust-workspace|--untrust-workspace]" : "";
+    const effort = backend.effortValues ? ` [--effort <${backend.effortValues.join("|")}>]` : "";
     console.log([
       "Usage: node scripts/companion.mjs <command> [options]",
-      "  setup [--enable-review-gate|--disable-review-gate] [--trust-workspace|--untrust-workspace] [--no-web|--web]",
-      "  review | adversarial-review [--base <ref> | --scope auto|working-tree|branch] [--model <id>] [--no-web] [--background|--wait] [-- focus]",
+      `  setup [--enable-review-gate|--disable-review-gate]${trust}${backend.supportsWebControl ? " [--no-web|--web]" : ""}`,
+      `  review | adversarial-review [--base <ref> | --scope auto|working-tree|branch] [--model <id>]${effort}${backend.supportsWebControl ? " [--no-web]" : ""} [--background|--wait] [-- focus]`,
       "  status [job-id] [--wait] | result [job-id] | cancel [job-id]"
     ].join("\n"));
     return;
@@ -183,6 +185,8 @@ function buildSetupReport(cwd, actionsTaken = []) {
   const nextSteps = [];
   if (!backendStatus.available) {
     nextSteps.push(backend.installHint);
+  } else if (authStatus.loggedIn === null) {
+    nextSteps.push("Try a small review to verify access.");
   } else if (!authStatus.loggedIn) {
     nextSteps.push(backend.loginHint);
   }
@@ -193,12 +197,12 @@ function buildSetupReport(cwd, actionsTaken = []) {
   }
 
   return {
-    ready: nodeStatus.available && backendStatus.available && authStatus.loggedIn,
+    ready: nodeStatus.available && backendStatus.available && authStatus.loggedIn === true,
     node: nodeStatus,
     backend: backendStatus,
     auth: authStatus,
     reviewGateEnabled: Boolean(config.stopReviewGate),
-    ...(backend.reviewOnly ? { noWeb: Boolean(config.noWeb) } : {}),
+    ...(backend.supportsWebControl ? { noWeb: Boolean(config.noWeb) } : {}),
     ...(backend.supportsWorkspaceTrust ? { workspaceTrusted: Boolean(config.trustWorkspace) } : {}),
     actionsTaken,
     nextSteps
@@ -212,6 +216,9 @@ function handleSetup(argv) {
   });
   if ((options["trust-workspace"] || options["untrust-workspace"]) && !backend.supportsWorkspaceTrust) {
     throw new Error(`${NAME} has no workspace trust setting.`);
+  }
+  if ((options["no-web"] || options.web) && !backend.supportsWebControl) {
+    throw new Error(`${NAME} does not support --no-web or --web.`);
   }
   if (options["no-web"] && options.web) {
     throw new Error("Choose either --no-web or --web.");
@@ -524,6 +531,9 @@ async function handleReview(argv, kind) {
   if (options.write) {
     throw new Error("Reviews are read-only. Remove --write.");
   }
+  if (options["no-web"] && !backend.supportsWebControl) {
+    throw new Error(`${NAME} does not support --no-web.`);
+  }
   if (backend.reviewOnly && options.background && options.wait) {
     throw new Error("Choose either --wait or --background.");
   }
@@ -538,7 +548,7 @@ async function handleReview(argv, kind) {
     summary: `${reviewName} ${target.label}`
   });
 
-  const noWeb = backend.reviewOnly && Boolean(options["no-web"] || getConfig(workspaceRoot).noWeb);
+  const noWeb = Boolean(backend.supportsWebControl && (options["no-web"] || getConfig(workspaceRoot).noWeb));
   const request = { cwd, base: options.base, scope: options.scope, model, effort, focusText, kind, noWeb };
   // Claude Code detaches its own shell. Codex needs a tracked worker.
   if (backend.reviewOnly && options.background) {
